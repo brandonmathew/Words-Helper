@@ -1,0 +1,1275 @@
+{
+ "specVersion": 1,
+ "vectors": [
+  {
+   "id": "synthetic-1-dl-dw-5x5",
+   "description": "Empty 5x5. DW on start cell, DL right of it. CATS across scores 14 two ways (start col 0: (3+1+1+2)x2 with S on DL and T on DW; start col 1: (3+1+2+1)x2); the start-col tie-break picks col 0.",
+   "size": 5,
+   "bonuses": [
+    {
+     "row": 2,
+     "col": 2,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 3,
+     "type": "DL"
+    }
+   ],
+   "start": [
+    2,
+    2
+   ],
+   "letterValues": {
+    "A": 1,
+    "C": 3,
+    "T": 1,
+    "S": 1,
+    "O": 1,
+    "G": 2,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    ".....",
+    ".....",
+    ".....",
+    ".....",
+    "....."
+   ],
+   "rack": "CATS",
+   "dictionary": [
+    "CAT",
+    "CATS",
+    "AT"
+   ],
+   "expected": {
+    "word": "CATS",
+    "score": 14,
+    "direction": "across",
+    "start": [
+     2,
+     0
+    ],
+    "end": [
+     2,
+     3
+    ]
+   }
+  },
+  {
+   "id": "synthetic-2-bingo-11x11",
+   "description": "Empty 11x11, bingo 35. Every RETAINS/STAINER placement covering the DW start cell sums 8, doubled, +35 bingo = 51. Tie-breaks: across before down, RETAINS before STAINER, then smallest start col -> start [5,0].",
+   "size": 11,
+   "bonuses": [
+    {
+     "row": 5,
+     "col": 5,
+     "type": "DW"
+    }
+   ],
+   "start": [
+    5,
+    5
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 4,
+    "C": 4,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 3,
+    "H": 3,
+    "I": 1,
+    "J": 10,
+    "K": 5,
+    "L": 2,
+    "M": 4,
+    "N": 2,
+    "O": 1,
+    "P": 4,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 2,
+    "V": 5,
+    "W": 4,
+    "X": 8,
+    "Y": 3,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "..........."
+   ],
+   "rack": "RETAINS",
+   "dictionary": [
+    "TRAIN",
+    "TRAINS",
+    "STRAIN",
+    "RETAINS",
+    "STAINER"
+   ],
+   "expected": {
+    "word": "RETAINS",
+    "score": 51,
+    "direction": "across",
+    "start": [
+     5,
+     0
+    ],
+    "end": [
+     5,
+     6
+    ]
+   }
+  },
+  {
+   "id": "synthetic-3-bingo-15x15",
+   "description": "Same setup as synthetic-2 but 15x15 and bingo 50: 8*2+50=66, start [7,0] by the same tie-breaks. Proves size and bingo are parameters, not constants.",
+   "size": 15,
+   "bonuses": [
+    {
+     "row": 7,
+     "col": 7,
+     "type": "DW"
+    }
+   ],
+   "start": [
+    7,
+    7
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 4,
+    "C": 4,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 3,
+    "H": 3,
+    "I": 1,
+    "J": 10,
+    "K": 5,
+    "L": 2,
+    "M": 4,
+    "N": 2,
+    "O": 1,
+    "P": 4,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 2,
+    "V": 5,
+    "W": 4,
+    "X": 8,
+    "Y": 3,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 50,
+   "bingoTiles": 7,
+   "board": [
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "..............."
+   ],
+   "rack": "RETAINS",
+   "dictionary": [
+    "TRAIN",
+    "TRAINS",
+    "STRAIN",
+    "RETAINS",
+    "STAINER"
+   ],
+   "expected": {
+    "word": "RETAINS",
+    "score": 66,
+    "direction": "across",
+    "start": [
+     7,
+     0
+    ],
+    "end": [
+     7,
+     6
+    ]
+   }
+  },
+  {
+   "id": "synthetic-4-cross-word-7x7",
+   "description": "CAT already across row 3. Only legal play: O under the T, forming TO down. O sits on DL so TO scores T(1)+O(1x2)=3.",
+   "size": 7,
+   "bonuses": [
+    {
+     "row": 4,
+     "col": 4,
+     "type": "DL"
+    }
+   ],
+   "start": [
+    3,
+    3
+   ],
+   "letterValues": {
+    "A": 1,
+    "C": 3,
+    "T": 1,
+    "S": 1,
+    "O": 1,
+    "G": 2,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    ".......",
+    ".......",
+    ".......",
+    "..CAT..",
+    ".......",
+    ".......",
+    "......."
+   ],
+   "rack": "O",
+   "dictionary": [
+    "CAT",
+    "TO"
+   ],
+   "expected": {
+    "word": "TO",
+    "score": 3,
+    "direction": "down",
+    "start": [
+     3,
+     4
+    ],
+    "end": [
+     4,
+     4
+    ]
+   }
+  },
+  {
+   "id": "synthetic-5-no-move",
+   "description": "No placement can form a dictionary word: solver must return null.",
+   "size": 5,
+   "bonuses": [],
+   "start": [
+    2,
+    2
+   ],
+   "letterValues": {
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    ".....",
+    ".....",
+    ".....",
+    ".....",
+    "....."
+   ],
+   "rack": "ZZ",
+   "dictionary": [
+    "CAT"
+   ],
+   "expected": null
+  },
+  {
+   "id": "synthetic-6-wildcard-5x5",
+   "description": "Blank in rack stands for A and scores 0: CAT scores 3+0+1=4 wherever it covers start; tie-break picks across, then smallest start row/col.",
+   "size": 5,
+   "bonuses": [],
+   "start": [
+    2,
+    2
+   ],
+   "letterValues": {
+    "A": 1,
+    "C": 3,
+    "T": 1,
+    "S": 1,
+    "O": 1,
+    "G": 2,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    ".....",
+    ".....",
+    ".....",
+    ".....",
+    "....."
+   ],
+   "rack": "C?T",
+   "dictionary": [
+    "CAT"
+   ],
+   "expected": {
+    "word": "CAT",
+    "score": 4,
+    "direction": "across",
+    "start": [
+     2,
+     0
+    ],
+    "end": [
+     2,
+     2
+    ]
+   }
+  },
+  {
+   "id": "real-wwf-empty-11x11",
+   "description": "Fixture: Brandon's empty Words With Friends board vs Kaimana. Rack EANBOT plus one empty slot (modelled as 6 tiles). Bonus map transcribed from the screenshot; Stage 2 re-verifies it.",
+   "size": 11,
+   "bonuses": [
+    {
+     "row": 0,
+     "col": 0,
+     "type": "TL"
+    },
+    {
+     "row": 0,
+     "col": 2,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 8,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 10,
+     "type": "TL"
+    },
+    {
+     "row": 1,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 2,
+     "col": 2,
+     "type": "TL"
+    },
+    {
+     "row": 2,
+     "col": 4,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 8,
+     "type": "TL"
+    },
+    {
+     "row": 2,
+     "col": 10,
+     "type": "TW"
+    },
+    {
+     "row": 3,
+     "col": 3,
+     "type": "TL"
+    },
+    {
+     "row": 3,
+     "col": 7,
+     "type": "TL"
+    },
+    {
+     "row": 4,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 4,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 5,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 5,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 6,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 3,
+     "type": "TL"
+    },
+    {
+     "row": 7,
+     "col": 7,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 8,
+     "col": 2,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 4,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 8,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 10,
+     "type": "TW"
+    },
+    {
+     "row": 9,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 9,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 0,
+     "type": "TL"
+    },
+    {
+     "row": 10,
+     "col": 2,
+     "type": "TW"
+    },
+    {
+     "row": 10,
+     "col": 8,
+     "type": "TW"
+    },
+    {
+     "row": 10,
+     "col": 10,
+     "type": "TL"
+    }
+   ],
+   "start": [
+    5,
+    5
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 4,
+    "C": 4,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 3,
+    "H": 3,
+    "I": 1,
+    "J": 10,
+    "K": 5,
+    "L": 2,
+    "M": 4,
+    "N": 2,
+    "O": 1,
+    "P": 4,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 2,
+    "V": 5,
+    "W": 4,
+    "X": 8,
+    "Y": 3,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "...........",
+    "..........."
+   ],
+   "rack": "EANBOT",
+   "dictionary": [
+    "BEAN",
+    "BONE",
+    "TONE",
+    "NOTE",
+    "BOAT",
+    "BAN",
+    "TAN",
+    "TEA",
+    "EAT",
+    "ATE",
+    "ONE",
+    "TOE",
+    "BOT",
+    "NOB",
+    "EON",
+    "ABET",
+    "BENT",
+    "BEAT",
+    "NEAT",
+    "BETA"
+   ],
+   "expected": null,
+   "assertLegalityAndAgreement": true
+  },
+  {
+   "id": "real-wwf-midgame-11x11",
+   "description": "Fixture: Brandon 75 vs Kaimana 99. Board words JOBS, UEERS, SWORDS, AVES, NAM, NEXT. Rack KOUDTIA. Bonus map as real-wwf-empty-11x11.",
+   "size": 11,
+   "bonuses": [
+    {
+     "row": 0,
+     "col": 0,
+     "type": "TL"
+    },
+    {
+     "row": 0,
+     "col": 2,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 8,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 10,
+     "type": "TL"
+    },
+    {
+     "row": 1,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 2,
+     "col": 2,
+     "type": "TL"
+    },
+    {
+     "row": 2,
+     "col": 4,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 8,
+     "type": "TL"
+    },
+    {
+     "row": 2,
+     "col": 10,
+     "type": "TW"
+    },
+    {
+     "row": 3,
+     "col": 3,
+     "type": "TL"
+    },
+    {
+     "row": 3,
+     "col": 7,
+     "type": "TL"
+    },
+    {
+     "row": 4,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 4,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 5,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 5,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 6,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 3,
+     "type": "TL"
+    },
+    {
+     "row": 7,
+     "col": 7,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 8,
+     "col": 2,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 4,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 8,
+     "type": "TL"
+    },
+    {
+     "row": 8,
+     "col": 10,
+     "type": "TW"
+    },
+    {
+     "row": 9,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 9,
+     "col": 9,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 0,
+     "type": "TL"
+    },
+    {
+     "row": 10,
+     "col": 2,
+     "type": "TW"
+    },
+    {
+     "row": 10,
+     "col": 8,
+     "type": "TW"
+    },
+    {
+     "row": 10,
+     "col": 10,
+     "type": "TL"
+    }
+   ],
+   "start": [
+    5,
+    5
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 4,
+    "C": 4,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 3,
+    "H": 3,
+    "I": 1,
+    "J": 10,
+    "K": 5,
+    "L": 2,
+    "M": 4,
+    "N": 2,
+    "O": 1,
+    "P": 4,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 2,
+    "V": 5,
+    "W": 4,
+    "X": 8,
+    "Y": 3,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 35,
+   "bingoTiles": 7,
+   "board": [
+    "...........",
+    ".....U.....",
+    "J....E.....",
+    "O....E.....",
+    "B....R.....",
+    "SWORDS.....",
+    "...A.......",
+    "...V.......",
+    "..NEXT.....",
+    "..AS.......",
+    "..M........"
+   ],
+   "rack": "KOUDTIA",
+   "dictionary": [
+    "JOBS",
+    "UEERS",
+    "SWORDS",
+    "AVES",
+    "NAM",
+    "NEXT",
+    "AT",
+    "TO",
+    "DO",
+    "OUT",
+    "DUO",
+    "AUTO",
+    "KOI",
+    "OAK",
+    "AIT",
+    "TAO",
+    "DOT",
+    "DIT",
+    "KID",
+    "TUI",
+    "KATA",
+    "DATA",
+    "ODA",
+    "ADO",
+    "AID",
+    "OAT",
+    "TAX",
+    "AX",
+    "EX",
+    "OX",
+    "XI",
+    "XU",
+    "OD",
+    "OE",
+    "KO",
+    "KA",
+    "TI",
+    "DI",
+    "OU",
+    "AU",
+    "SOD",
+    "MOD",
+    "MAX",
+    "DAM",
+    "TAM",
+    "VAX",
+    "DEX",
+    "SEX",
+    "OXO"
+   ],
+   "expected": null,
+   "assertLegalityAndAgreement": true
+  },
+  {
+   "id": "real-playscrabble-daunt-15x15",
+   "description": "Fixture: PlayScrabble.com game vs Zoey. DAUNT across row 8 (F8-J8, 0-based row 7 cols 5-9). Rack UOOEQKP. Scrabble letter values and standard Scrabble bonus map, bingo 50.",
+   "size": 15,
+   "bonuses": [
+    {
+     "row": 0,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 7,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 7,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 7,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 7,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 1,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 2,
+     "type": "DW"
+    },
+    {
+     "row": 3,
+     "col": 3,
+     "type": "DW"
+    },
+    {
+     "row": 4,
+     "col": 4,
+     "type": "DW"
+    },
+    {
+     "row": 7,
+     "col": 7,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 10,
+     "type": "DW"
+    },
+    {
+     "row": 11,
+     "col": 11,
+     "type": "DW"
+    },
+    {
+     "row": 12,
+     "col": 12,
+     "type": "DW"
+    },
+    {
+     "row": 13,
+     "col": 13,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 13,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 12,
+     "type": "DW"
+    },
+    {
+     "row": 3,
+     "col": 11,
+     "type": "DW"
+    },
+    {
+     "row": 4,
+     "col": 10,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 4,
+     "type": "DW"
+    },
+    {
+     "row": 11,
+     "col": 3,
+     "type": "DW"
+    },
+    {
+     "row": 12,
+     "col": 2,
+     "type": "DW"
+    },
+    {
+     "row": 13,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 1,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 1,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 13,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 1,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 13,
+     "type": "TL"
+    },
+    {
+     "row": 13,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 13,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 0,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 0,
+     "col": 11,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 0,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 7,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 14,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 12,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 11,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 12,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 0,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 7,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 14,
+     "type": "DL"
+    },
+    {
+     "row": 12,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 12,
+     "col": 11,
+     "type": "DL"
+    },
+    {
+     "row": 14,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 14,
+     "col": 11,
+     "type": "DL"
+    }
+   ],
+   "start": [
+    7,
+    7
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 3,
+    "C": 3,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 2,
+    "H": 4,
+    "I": 1,
+    "J": 8,
+    "K": 5,
+    "L": 1,
+    "M": 3,
+    "N": 1,
+    "O": 1,
+    "P": 3,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 1,
+    "V": 4,
+    "W": 4,
+    "X": 8,
+    "Y": 4,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 50,
+   "bingoTiles": 7,
+   "board": [
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    ".....DAUNT.....",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "..............."
+   ],
+   "rack": "UOOEQKP",
+   "dictionary": [
+    "DAUNT",
+    "AUNT",
+    "TUNA",
+    "ANT",
+    "TAN",
+    "DUN",
+    "AND",
+    "TAD",
+    "TUN",
+    "NUT",
+    "POKE",
+    "UP",
+    "PO",
+    "PE",
+    "KO",
+    "EKE",
+    "DAUNTS",
+    "AUNTS",
+    "DANTE",
+    "UNKEPT",
+    "POKED"
+   ],
+   "expected": null,
+   "assertLegalityAndAgreement": true
+  }
+ ]
+}
