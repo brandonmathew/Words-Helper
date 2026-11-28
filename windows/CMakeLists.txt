@@ -22,7 +22,8 @@ add_library(words_helper_solver STATIC
   src/sha256.cpp
   src/updater.cpp
   src/zip_extract.cpp
-  src/detect.cpp)
+  src/detect.cpp
+  src/app_flow.cpp)
 target_include_directories(words_helper_solver PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/third_party
@@ -50,6 +51,17 @@ add_executable(detect_tests tests/detect_tests.cpp)
 target_link_libraries(detect_tests PRIVATE words_helper_solver)
 add_test(NAME detect_tests COMMAND detect_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
 
+# App-flow tests (Stage 2 app integration): the detect -> solve path the
+# GUI calls, over the synthetic fixtures with the bundled dictionary.
+add_executable(app_flow_tests
+  tests/app_flow_tests.cpp
+  tests/checker.cpp)
+target_link_libraries(app_flow_tests PRIVATE words_helper_solver)
+target_include_directories(app_flow_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+add_test(NAME app_flow_tests COMMAND app_flow_tests
+  ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures
+  ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/enable1.txt)
+
 # Update helper. Portable console executable; the process-wait and
 # relaunch steps are Win32-only inside the source.
 add_executable(WordsHelperUpdater src/updater_main.cpp)
@@ -58,5 +70,10 @@ target_link_libraries(WordsHelperUpdater PRIVATE words_helper_solver)
 # Main GUI application (Windows only).
 if(WIN32)
   add_executable(WordsHelper WIN32 src/app_main.cpp)
-  target_link_libraries(WordsHelper PRIVATE words_helper_solver)
+  target_link_libraries(WordsHelper PRIVATE words_helper_solver comdlg32 shell32 msimg32)
+  # The app loads its dictionary from words.txt next to the executable.
+  add_custom_command(TARGET WordsHelper POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/enable1.txt
+      $<TARGET_FILE_DIR:WordsHelper>/words.txt)
 endif()
