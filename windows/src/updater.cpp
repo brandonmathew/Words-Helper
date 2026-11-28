@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <sstream>
 
@@ -116,8 +117,23 @@ UpdateInfo selectUpdate(const std::string& releasesJson, Channel channel,
     UpdateInfo info;
     std::string err;
     JsonValue root = parseJson(releasesJson, &err);
-    if (!err.empty() || root.type != JsonValue::Type::Array) {
-        info.error = "could not parse releases response";
+    if (!err.empty()) {
+        info.error = "could not parse releases response (" + err + ")";
+        return info;
+    }
+    if (root.type != JsonValue::Type::Array) {
+        // GitHub error responses (rate limit, abuse detection, ...) are
+        // JSON objects with a "message" field. They parse fine but are
+        // not a release list; surface GitHub's own wording instead of
+        // misreporting them as a parse failure.
+        if (root.type == JsonValue::Type::Object) {
+            const JsonValue* msg = root.find("message");
+            if (msg && msg->type == JsonValue::Type::String && !msg->str.empty()) {
+                info.error = "GitHub reported: " + msg->str;
+                return info;
+            }
+        }
+        info.error = "unexpected releases response from GitHub (not a list)";
         return info;
     }
     const JsonValue* best = nullptr;
@@ -171,6 +187,84 @@ UpdateInfo selectUpdate(const std::string& releasesJson, Channel channel,
     }
     info.updateAvailable = !info.assetName.empty();
     if (!info.updateAvailable) info.error = "newer release has no WordsHelper-*.zip asset";
+    return info;
+}
+
+UpdateInfo interpretReleasesResponse(const std::string& body, int httpStatus,
+                                     Channel channel,
+                                     const std::string& currentVersion) {
+    if (httpStatus == 200) return selectUpdate(body, channel, currentVersion);
+    // Non-200: prefer GitHub's own error message when the body carries
+    // one (the rate-limit body does); otherwise name the status code.
+    // Either way the failure is reported as what it is, never as a
+    // generic parse error.
+    std::string err;
+    JsonValue root = parseJson(body, &err);
+    if (err.empty() && root.type == JsonValue::Type::Object) {
+        const JsonValue* msg = root.find("message");
+        if (msg && msg->type == JsonValue::Type::String && !msg->str.empty()) {
+            UpdateInfo info;
+            info.error = "GitHub reported (HTTP " + std::to_string(httpStatus) +
+                         "): " + msg->str;
+            return info;
+        }
+    }
+    UpdateInfo info;
+    info.error = "GitHub returned HTTP " + std::to_string(httpStatus) +
+                 " for the update check";
+    return info;
+}
+
+std::vector<std::string> parseReleaseTagsFromAtom(const std::string& atomXml) {
+    std::vector<std::string> tags;
+    const std::string marker = "/releases/tag/";
+    size_t at = 0;
+    while ((at = atomXml.find(marker, at)) != std::string::npos) {
+        size_t start = at + marker.size();
+        size_t end = start;
+        while (end < atomXml.size()) {
+            char c = atomXml[end];
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' ||
+                c == '_' || c == '+')
+                ++end;
+            else
+                break;
+        }
+        if (end > start) {
+            std::string tag = atomXml.substr(start, end - start);
+            if (std::find(tags.begin(), tags.end(), tag) == tags.end())
+                tags.push_back(tag);
+        }
+        at = end > start ? end : start;
+    }
+    return tags;
+}
+
+UpdateInfo selectUpdateFromTags(const std::vector<std::string>& tags,
+                                Channel channel,
+                                const std::string& currentVersion) {
+    UpdateInfo info;
+    info.ok = true; // the fallback check itself completed
+    std::string bestVersion;
+    for (const std::string& tag : tags) {
+        std::string ver = tag;
+        if (!ver.empty() && (ver[0] == 'v' || ver[0] == 'V')) ver = ver.substr(1);
+        if (ver.empty()) continue;
+        // The Atom feed carries no prerelease flag; derive it from the
+        // tag's semver prerelease suffix, which matches how this repo
+        // tags betas (v<version>-beta.N) versus stable releases.
+        if (channel == Channel::Stable && parseVersion(ver).hasPre) continue;
+        if (bestVersion.empty() || compareVersions(ver, bestVersion) > 0)
+            bestVersion = ver;
+    }
+    if (bestVersion.empty()) return info;
+    info.latestVersion = bestVersion;
+    if (compareVersions(bestVersion, currentVersion) <= 0) return info;
+    info.assetName = "WordsHelper-" + bestVersion + ".zip";
+    info.assetUrl = "https://github.com/brandonmathew/Words-Helper/releases/download/v" +
+                    bestVersion + "/" + info.assetName;
+    info.sha256Url = info.assetUrl + ".sha256";
+    info.updateAvailable = true;
     return info;
 }
 
@@ -240,6 +334,30 @@ bool loadAutoUpdate() {
 
 void saveAutoUpdate(bool on) { writeConfigKey("autoupdate", on ? "On" : "Off"); }
 
+long long nowEpochSeconds() {
+    return static_cast<long long>(std::time(nullptr));
+}
+
+bool autoCheckDue(long long lastCheckEpoch, long long nowEpoch) {
+    if (lastCheckEpoch <= 0) return true;  // never checked
+    if (nowEpoch <= lastCheckEpoch) return true; // clock moved back; don't get stuck
+    return nowEpoch - lastCheckEpoch >= kAutoCheckMinIntervalSeconds;
+}
+
+long long loadLastCheckEpoch() {
+    std::string v = iniValue(readConfig(), "lastcheck");
+    if (v.empty()) return 0;
+    try {
+        return std::stoll(v);
+    } catch (...) {
+        return 0;
+    }
+}
+
+void saveLastCheckEpoch(long long epoch) {
+    writeConfigKey("lastcheck", std::to_string(epoch));
+}
+
 bool shouldPromptForUpdate(bool autoUpdateEnabled, bool updateStaged,
                            bool dismissedThisSession, bool analysisRunning) {
     return autoUpdateEnabled && updateStaged && !dismissedThisSession &&
@@ -249,7 +367,9 @@ bool shouldPromptForUpdate(bool autoUpdateEnabled, bool updateStaged,
 #ifdef _WIN32
 namespace {
 
-bool httpGet(const std::string& url, std::vector<unsigned char>& out, std::string& error) {
+bool httpGet(const std::string& url, std::vector<unsigned char>& out, int& statusCode,
+             std::string& error) {
+    statusCode = 0;
     // Split URL into host and path (https only).
     const std::string prefix = "https://";
     if (url.rfind(prefix, 0) != 0) { error = "only https URLs are supported"; return false; }
@@ -274,6 +394,15 @@ bool httpGet(const std::string& url, std::vector<unsigned char>& out, std::strin
     bool ok = WinHttpSendRequest(req, headers, static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
               WinHttpReceiveResponse(req, nullptr);
     if (ok) {
+        DWORD code = 0;
+        DWORD codeLen = sizeof(code);
+        if (WinHttpQueryHeaders(req,
+                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &code, &codeLen,
+                                WINHTTP_NO_HEADER_INDEX))
+            statusCode = static_cast<int>(code);
+    }
+    if (ok) {
         DWORD avail = 0;
         while (WinHttpQueryDataAvailable(req, &avail) && avail > 0) {
             std::vector<unsigned char> buf(avail);
@@ -295,14 +424,39 @@ bool httpGet(const std::string& url, std::vector<unsigned char>& out, std::strin
 
 UpdateInfo checkForUpdates(Channel channel, const std::string& currentVersion) {
 #ifdef _WIN32
+    // Every performed check (automatic or manual) records its time so
+    // the automatic launch check can pace itself; see startAutoCheck.
+    saveLastCheckEpoch(nowEpochSeconds());
     std::vector<unsigned char> body;
     std::string error;
-    if (!httpGet("https://api.github.com/repos/brandonmathew/Words-Helper/releases", body, error)) {
-        UpdateInfo info;
+    int status = 0;
+    UpdateInfo info;
+    if (httpGet("https://api.github.com/repos/brandonmathew/Words-Helper/releases",
+                body, status, error)) {
+        info = interpretReleasesResponse(std::string(body.begin(), body.end()),
+                                         status, channel, currentVersion);
+        if (info.ok) return info;
+    } else {
         info.error = error;
-        return info;
     }
-    return selectUpdate(std::string(body.begin(), body.end()), channel, currentVersion);
+    // Fallback: the API did not produce a usable answer (an error
+    // object, a non-200 status, or a transport failure). The releases
+    // Atom feed is served from github.com rather than the API host, so
+    // it stays reachable in exactly those cases — notably the API's
+    // unauthenticated rate limit. The feed result still goes through
+    // the same SHA-256-verified download path as an API result.
+    std::vector<unsigned char> feed;
+    std::string feedError;
+    int feedStatus = 0;
+    if (httpGet("https://github.com/brandonmathew/Words-Helper/releases.atom",
+                feed, feedStatus, feedError) &&
+        feedStatus == 200) {
+        UpdateInfo fallback = selectUpdateFromTags(
+            parseReleaseTagsFromAtom(std::string(feed.begin(), feed.end())),
+            channel, currentVersion);
+        if (fallback.ok) return fallback;
+    }
+    return info; // the API's truthful error, as classified above
 #else
     (void)channel; (void)currentVersion;
     UpdateInfo info;
@@ -319,8 +473,18 @@ bool downloadUpdate(const UpdateInfo& info, std::string& stagedZipPath,
         return false;
     }
     std::vector<unsigned char> zip, shaBody;
-    if (!httpGet(info.assetUrl, zip, error)) return false;
-    if (!httpGet(info.sha256Url, shaBody, error)) return false;
+    int zipStatus = 0, shaStatus = 0;
+    if (!httpGet(info.assetUrl, zip, zipStatus, error)) return false;
+    if (zipStatus != 200) {
+        error = "download failed: GitHub returned HTTP " + std::to_string(zipStatus);
+        return false;
+    }
+    if (!httpGet(info.sha256Url, shaBody, shaStatus, error)) return false;
+    if (shaStatus != 200) {
+        error = "download failed: GitHub returned HTTP " + std::to_string(shaStatus) +
+                " for the checksum file";
+        return false;
+    }
     std::string shaText(shaBody.begin(), shaBody.end());
     std::istringstream iss(shaText);
     std::string expected;
