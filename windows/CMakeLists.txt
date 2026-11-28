@@ -53,7 +53,8 @@ target_link_libraries(detect_tests PRIVATE words_helper_solver)
 add_test(NAME detect_tests COMMAND detect_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
 
 # App-flow tests (Stage 2 app integration): the detect -> solve path the
-# GUI calls, over the synthetic fixtures with the bundled dictionary.
+# GUI calls, over the synthetic fixtures with the bundled per-game
+# dictionaries.
 add_executable(app_flow_tests
   tests/app_flow_tests.cpp
   tests/checker.cpp)
@@ -61,7 +62,8 @@ target_link_libraries(app_flow_tests PRIVATE words_helper_solver)
 target_include_directories(app_flow_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 add_test(NAME app_flow_tests COMMAND app_flow_tests
   ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures
-  ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/enable1.txt)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/nwl2023.txt
+  ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/wwf.txt)
 
 # Updater decision-logic tests (Stage 3): version compare, release
 # selection, settings INI helpers, auto-update prompt gating.
@@ -89,9 +91,13 @@ if(WIN32)
     # The app entry point is wWinMain; MinGW needs -municode to find it.
     target_link_options(WordsHelper PRIVATE -municode)
   endif()
-  # The app loads its dictionary from words.txt next to the executable.
+  # The app loads its per-game dictionaries (words-scrabble.txt and
+  # words-wwf.txt) from next to the executable.
   add_custom_command(TARGET WordsHelper POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/enable1.txt
-      $<TARGET_FILE_DIR:WordsHelper>/words.txt)
+      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/nwl2023.txt
+      $<TARGET_FILE_DIR:WordsHelper>/words-scrabble.txt
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/wwf.txt
+      $<TARGET_FILE_DIR:WordsHelper>/words-wwf.txt)
 endif()

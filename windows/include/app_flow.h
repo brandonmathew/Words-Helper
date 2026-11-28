@@ -16,13 +16,37 @@ struct GameProfile {
     std::map<char, int> letterValues; // includes '?' = 0
     int bingoBonus = 0;
     int bingoTiles = 7;
+    // Which bundled dictionary belongs to this game: "scrabble" or
+    // "wwf" (see DictionarySet).
+    std::string dictionaryId;
+    // True when the game was inferred (board size) rather than matched
+    // to a known layout, so the UI can say the profile — and with it
+    // the dictionary — was assumed.
+    bool assumed = false;
 };
 
 // Picks the scoring profile for a detection: the matched known layout
 // when there is one, otherwise a size-based fallback (15 -> Scrabble,
-// anything else -> Words With Friends). The returned profile's name says
-// what was assumed, so the UI can state it honestly.
+// 11 -> Words With Friends, any other size -> Scrabble, the general
+// fallback). Assumed profiles are flagged via GameProfile::assumed.
 GameProfile profileForDetection(const Detection& det);
+
+// The two bundled per-game word lists. Each game validates words
+// against its own list, so the app loads both and the analysis picks
+// the one matching the detected game (see shared/DICTIONARY.md for
+// provenance). Either may be empty if its file was not found.
+struct DictionarySet {
+    std::vector<std::string> scrabble; // NASPA NWL2023
+    std::vector<std::string> wwf;      // Words With Friends list
+};
+
+// Display name of a bundled dictionary ("scrabble" / "wwf"), for the
+// result panel: a suggestion must say which list produced it.
+std::string dictionaryDisplayName(const std::string& dictionaryId);
+
+// The word list in `set` belonging to the given profile's game.
+const std::vector<std::string>& dictionaryForProfile(const DictionarySet& set,
+                                                     const GameProfile& profile);
 
 // Loads a word-list file (one word per line, any case). Keeps entries of
 // 2+ ASCII letters, uppercases and de-duplicates them. Returns false and
@@ -39,7 +63,7 @@ enum class AnalysisStatus {
     Ok,             // a best move was found
     ImageLoadFailed,
     NoBoard,        // no board lattice found in the image
-    NoDictionary,   // dictionary empty/unreadable: detection shown, no move
+    NoDictionary,   // no dictionary loaded: detection shown, no move
     NoRack,         // no readable rack tiles: cannot solve
     NoMove,         // solved, but no legal move exists
 };
@@ -49,20 +73,25 @@ struct Analysis {
     Detection detection;               // valid unless ImageLoadFailed/NoBoard
     GameProfile profile;               // valid when detection.ok
     std::optional<Move> move;          // set only when status == Ok
-    int dictionaryWords = 0;
+    int dictionaryWords = 0;           // size of the list actually used
+    std::string dictionaryId;          // "scrabble"/"wwf": list actually used
+    std::string dictionaryName;        // display name of the list used
+    // True when the profile's own list was missing and the other
+    // game's list was used instead; the UI states this honestly.
+    bool dictionaryFallback = false;
     int rackUnreadable = 0;            // rack slots with no readable letter
     std::string message;               // plain-language summary of the outcome
 };
 
 // Runs detect -> profile -> solve on an already decoded image. The
-// dictionary may be empty (status NoDictionary) — detection results are
-// still returned so the UI can show them.
-Analysis analyzeImage(const Image& img, const std::vector<std::string>& dictionary);
+// dictionary matching the detected game is picked from `dicts`; if
+// that list is empty but the other game's is loaded, the other list
+// is used and flagged (Analysis::dictionaryFallback). If neither is
+// loaded the status is NoDictionary — detection results are still
+// returned so the UI can show them.
+Analysis analyzeImage(const Image& img, const DictionarySet& dicts);
 
-// Loads the image from disk, then analyzeImage. A dictionary load failure
-// is reported via status NoDictionary (with the detection still shown)
-// rather than failing the whole analysis; `dictionaryPath` may be empty
-// to skip solving entirely.
-Analysis analyzeFile(const std::string& imagePath, const std::string& dictionaryPath);
+// Loads the image from disk, then analyzeImage.
+Analysis analyzeFile(const std::string& imagePath, const DictionarySet& dicts);
 
 } // namespace wordshelper
