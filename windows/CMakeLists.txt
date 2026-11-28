@@ -69,11 +69,12 @@ add_executable(updater_tests tests/updater_tests.cpp)
 target_link_libraries(updater_tests PRIVATE words_helper_solver)
 add_test(NAME updater_tests COMMAND updater_tests)
 
-# Live-mode tests (Stage 3): capture/overlay geometry mapping and the
-# board change/settle tracker.
+# Live-mode tests (Stage 3): capture/overlay geometry mapping, the
+# board change/settle tracker, and the captured-frame conversion fed
+# to the detector (byte order + full capture path over the fixtures).
 add_executable(live_tests tests/live_tests.cpp)
 target_link_libraries(live_tests PRIVATE words_helper_solver)
-add_test(NAME live_tests COMMAND live_tests)
+add_test(NAME live_tests COMMAND live_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
 
 # Update helper. Portable console executable; the process-wait and
 # relaunch steps are Win32-only inside the source.

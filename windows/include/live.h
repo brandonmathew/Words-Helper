@@ -47,6 +47,18 @@ RectD cellRectClient(const Detection& det, int row, int col, int imgW, int imgH,
 RectD cellRectScreen(const Detection& det, int row, int col, int imgW, int imgH,
                      const RectD& clientScreen);
 
+// ---- Captured-frame conversion ----
+//
+// Builds an Image from captured 32-bit pixels. A captured DIB pixel is
+// stored as bytes [B, G, R, A]; read as a little-endian uint32, blue is
+// the low byte, green is at >>8, and red is at >>16. The channel order
+// matters beyond cosmetics: the detector's colour tests key on it (the
+// rack search requires red minus blue > 30 for warm tile faces), so a
+// red/blue swap makes every rack tile invisible while leaving the
+// shape-based board reading intact. Kept here, out of the Win32 capture
+// code, so the unit tests pin the byte order exactly.
+Image imageFromBgra(const uint32_t* px, int w, int h);
+
 // ---- Board change / settle tracking ----
 //
 // A string identifying the playable state of a detection: board size,
