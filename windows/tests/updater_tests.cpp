@@ -5,7 +5,10 @@
 // #29): a blocked entry must never silently drop the entries behind
 // it, and an entry whose target is locked (a running program image)
 // is replaced via rename-aside. Zip cases build tiny stored-method
-// archives in a temp directory; no network.
+// archives in a temp directory; no network. Issue #31 adds response
+// classification (GitHub error objects and HTTP statuses are reported
+// truthfully, never as a generic parse failure), the Atom-feed
+// fallback selection, and auto-check pacing.
 //
 //   updater_tests
 #include <cstdint>
@@ -296,6 +299,90 @@ int main() {
     check(!shouldPromptForUpdate(true, true, true, false), "prompt: dismissed -> no prompt");
     check(!shouldPromptForUpdate(true, true, false, true),
           "prompt: analysis running -> prompt waits");
+
+    // Response classification (issue #31): GitHub error objects carry
+    // GitHub's own message and must not be misreported as parse
+    // failures; non-JSON error responses must name the HTTP status.
+    const char* rateLimit =
+        R"JSON({"message":"API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.)","documentation_url":"https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"})JSON";
+    UpdateInfo rl = selectUpdate(rateLimit, Channel::Beta, "1.0.0");
+    check(!rl.ok && rl.error.find("API rate limit exceeded") != std::string::npos,
+          "error object: GitHub's message is surfaced (" + rl.error + ")");
+    check(rl.error.find("could not parse") == std::string::npos,
+          "error object: not misreported as a parse failure");
+
+    UpdateInfo rlHttp = interpretReleasesResponse(rateLimit, 403, Channel::Beta, "1.0.0");
+    check(!rlHttp.ok && rlHttp.error.find("API rate limit exceeded") != std::string::npos &&
+              rlHttp.error.find("403") != std::string::npos,
+          "HTTP 403 + error object: message and status both shown (" + rlHttp.error + ")");
+
+    UpdateInfo html = interpretReleasesResponse("<html><body>Bad Gateway</body></html>",
+                                                502, Channel::Beta, "1.0.0");
+    check(!html.ok && html.error.find("502") != std::string::npos &&
+              html.error.find("could not parse") == std::string::npos,
+          "HTTP 502 + HTML page: status named, no fake parse error (" + html.error + ")");
+
+    UpdateInfo okResp = interpretReleasesResponse(kReleases, 200, Channel::Beta, "1.0.0-beta.4");
+    check(okResp.ok && okResp.updateAvailable && okResp.latestVersion == "1.0.0-beta.5",
+          "HTTP 200 + list: classified as a normal selection");
+
+    UpdateInfo badJson = interpretReleasesResponse("not json", 200, Channel::Beta, "1.0.0");
+    check(!badJson.ok && badJson.error.find("could not parse") != std::string::npos,
+          "HTTP 200 + non-JSON: reported as the parse failure it is");
+
+    // Atom-feed fallback (issue #31): tag extraction and selection.
+    const char* atom = R"XML(<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <link rel="alternate" type="text/html" href="https://github.com/brandonmathew/Words-Helper/releases"/>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.0-beta.10</id>
+    <link rel="alternate" type="text/html" href="https://github.com/brandonmathew/Words-Helper/releases/tag/v1.0.0-beta.10"/>
+    <title>Words Helper v1.0.0-beta.10</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.0-beta.9</id>
+    <link rel="alternate" type="text/html" href="https://github.com/brandonmathew/Words-Helper/releases/tag/v1.0.0-beta.9"/>
+    <title>Words Helper v1.0.0-beta.9</title>
+  </entry>
+</feed>)XML";
+    std::vector<std::string> tags = parseReleaseTagsFromAtom(atom);
+    check(tags.size() == 2 && tags[0] == "v1.0.0-beta.10" && tags[1] == "v1.0.0-beta.9",
+          "atom: tags extracted in feed order, feed self-link ignored");
+
+    UpdateInfo fb = selectUpdateFromTags(tags, Channel::Beta, "1.0.0-beta.9");
+    check(fb.ok && fb.updateAvailable && fb.latestVersion == "1.0.0-beta.10",
+          "fallback: newest beta picked for the Beta channel");
+    check(fb.assetUrl == "https://github.com/brandonmathew/Words-Helper/releases/download/v1.0.0-beta.10/WordsHelper-1.0.0-beta.10.zip" &&
+              fb.sha256Url == fb.assetUrl + ".sha256",
+          "fallback: deterministic asset + checksum URLs built");
+
+    UpdateInfo fbStable = selectUpdateFromTags(tags, Channel::Stable, "1.0.0-beta.9");
+    check(fbStable.ok && !fbStable.updateAvailable,
+          "fallback: Stable channel skips prerelease-suffixed tags");
+
+    std::vector<std::string> mixed{"v1.0.0-beta.10", "v1.0.0", "v0.9.0"};
+    UpdateInfo fbMixed = selectUpdateFromTags(mixed, Channel::Stable, "0.9.0");
+    check(fbMixed.ok && fbMixed.updateAvailable && fbMixed.latestVersion == "1.0.0",
+          "fallback: Stable channel picks the newest non-prerelease tag");
+
+    UpdateInfo fbCurrent = selectUpdateFromTags(tags, Channel::Beta, "1.0.0-beta.10");
+    check(fbCurrent.ok && !fbCurrent.updateAvailable,
+          "fallback: current version is newest -> no update");
+
+    UpdateInfo fbEmpty = selectUpdateFromTags({}, Channel::Beta, "1.0.0");
+    check(fbEmpty.ok && !fbEmpty.updateAvailable,
+          "fallback: empty feed -> check completes, no update");
+
+    // Auto-check pacing (issue #31).
+    check(autoCheckDue(0, 100000), "pacing: never checked -> due");
+    check(!autoCheckDue(100000, 100000 + kAutoCheckMinIntervalSeconds - 1),
+          "pacing: inside the interval -> not due");
+    check(autoCheckDue(100000, 100000 + kAutoCheckMinIntervalSeconds),
+          "pacing: interval elapsed -> due");
+    check(autoCheckDue(200000, 100000), "pacing: clock moved backwards -> due");
+    std::string lc = iniSet("", "lastcheck", "1234567");
+    check(iniValue(lc, "lastcheck") == "1234567",
+          "pacing: lastcheck persists via the INI helpers");
 
     std::cout << (g_failures == 0 ? "ALL PASS" : "FAILURES") << ": " << g_passes
               << " passed, " << g_failures << " failed\n";
