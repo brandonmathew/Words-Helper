@@ -78,10 +78,11 @@ checker.
 ## Screenshot test flow (app)
 
 The GUI's **Open screenshot...** button (or drag-and-drop onto the
-window) runs detection on the image and solves it with the bundled
-dictionary (`words.txt` next to the exe — the ENABLE1 list from
-`shared/dictionary/`, copied there at build time and shipped in the
-release zip). The window shows the screenshot with the detected board
+window) runs detection on the image and solves it with the per-game
+dictionary compiled into the executable (the NASPA NWL2023 list for
+Scrabble, the extracted list for Words With Friends — sources in
+`shared/dictionary/`, see `shared/DICTIONARY.md`; no dictionary files
+are needed next to the exe). The window shows the screenshot with the detected board
 outlined in yellow, the start cell in cyan, and the best move's cells
 highlighted in green, plus a text panel with the detected board,
 bonuses, rack, and the suggested move in plain terms. When no board is
@@ -167,8 +168,9 @@ and used for update comparisons.
 ## How CI builds it
 
 CI uses a `windows-latest` runner: configure with CMake, build in
-Release, run `ctest`, then package `WordsHelper.exe`,
-`WordsHelperUpdater.exe` and `words.txt` (the dictionary) into
+Release, run `ctest`, then package `WordsHelper.exe` and
+`WordsHelperUpdater.exe` (the dictionaries are compiled into
+`WordsHelper.exe`) into
 `WordsHelper-<version>.zip` (with
 Compress-Archive) together with a `WordsHelper-<version>.zip.sha256`
 asset on the GitHub release. The app's updater downloads exactly those

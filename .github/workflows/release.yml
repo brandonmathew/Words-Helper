@@ -140,11 +140,11 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item windows/build/Release/WordsHelper.exe dist/
           Copy-Item windows/build/Release/WordsHelperUpdater.exe dist/
-          Copy-Item shared/dictionary/nwl2023.txt dist/words-scrabble.txt
-          Copy-Item shared/dictionary/wwf.txt dist/words-wwf.txt
+          # The per-game dictionaries are compiled into WordsHelper.exe
+          # (issue #29), so the zip ships the two executables only.
           $zip = "WordsHelper-${{ needs.vars.outputs.version }}.zip"
-          Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe, dist/words-scrabble.txt, dist/words-wwf.txt -DestinationPath "dist/$zip"
-          Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe, dist/words-scrabble.txt, dist/words-wwf.txt
+          Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe -DestinationPath "dist/$zip"
+          Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe
           $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $zip" | Out-File -Encoding ascii "dist/$zip.sha256"
       - uses: actions/upload-artifact@v4

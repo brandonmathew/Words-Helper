@@ -48,9 +48,16 @@ std::string dictionaryDisplayName(const std::string& dictionaryId);
 const std::vector<std::string>& dictionaryForProfile(const DictionarySet& set,
                                                      const GameProfile& profile);
 
-// Loads a word-list file (one word per line, any case). Keeps entries of
+// Parses word-list text (one word per line, any case). Keeps entries of
 // 2+ ASCII letters, uppercases and de-duplicates them. Returns false and
-// sets `error` when the file cannot be read.
+// sets `error` when the text holds no usable words. This is the one
+// parser behind both loadDictionaryFile and the embedded dictionaries.
+bool parseDictionaryText(const std::string& text, std::vector<std::string>& words,
+                         std::string& error);
+
+// Loads a word-list file (one word per line, any case) via
+// parseDictionaryText. Returns false and sets `error` when the file
+// cannot be read.
 bool loadDictionaryFile(const std::string& path, std::vector<std::string>& words,
                         std::string& error);
 

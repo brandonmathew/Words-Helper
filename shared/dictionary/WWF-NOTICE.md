@@ -1,8 +1,8 @@
 # Words With Friends list — provenance and licensing
 
 `wwf.txt` in this directory is the word list the app uses for the
-Words With Friends profile, shipped in the release zip as
-`words-wwf.txt`.
+Words With Friends profile, compiled into `WordsHelper.exe`
+(generated data: `windows/include/embedded_dictionary_data.h`).
 
 ## What it is
 

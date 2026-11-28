@@ -8,6 +8,7 @@
 #include "zip_extract.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <chrono>
@@ -47,6 +48,18 @@ int main(int argc, char** argv) {
     std::string mainExe = argv[1];
     std::string zipPath = argv[2];
     std::string targetDir = argv[3];
+
+    // Clear stale ".old" files left by a previous update's rename-aside
+    // (see zip_extract.h): the processes that were running from those
+    // copies are gone by now. Best effort — a leftover that still
+    // cannot be removed is harmless.
+    {
+        std::error_code ec;
+        std::filesystem::remove(mainExe + ".old", ec);
+        ec.clear();
+        std::filesystem::remove(
+            std::filesystem::path(targetDir) / "WordsHelperUpdater.exe.old", ec);
+    }
 
     // Wait (up to ~30 s) for the main process to release its image.
     for (int i = 0; i < 300 && processAlive(mainExe); ++i)

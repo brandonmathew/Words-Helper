@@ -1,13 +1,24 @@
-// Updater decision-logic tests (Stage 3): version comparison, release
-// selection per channel (newer / older / equal, drafts, asset pairing),
-// the persisted-settings INI helpers, and the auto-update prompt
-// gating. All pure logic — no network, no files.
+// Updater tests: the decision logic (Stage 3) — version comparison,
+// release selection per channel (newer / older / equal, drafts, asset
+// pairing), the persisted-settings INI helpers, and the auto-update
+// prompt gating — plus the update helper's zip extraction (issue
+// #29): a blocked entry must never silently drop the entries behind
+// it, and an entry whose target is locked (a running program image)
+// is replaced via rename-aside. Zip cases build tiny stored-method
+// archives in a temp directory; no network.
 //
 //   updater_tests
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "updater.h"
+#include "zip_extract.h"
 
 namespace {
 
@@ -44,6 +55,173 @@ const char* kReleases = R"JSON([
      {"name": "WordsHelper-0.9.0.zip.sha256", "browser_download_url": "https://example.invalid/s090.zip.sha256"}
    ]}
 ])JSON";
+
+// ---- zip extraction (issue #29) ----
+
+// Builds a minimal stored-method (no compression) zip. The extractor
+// does not verify CRCs, so the CRC fields are left zero.
+void put16(std::string& out, uint16_t v) {
+    out += static_cast<char>(v & 0xff);
+    out += static_cast<char>((v >> 8) & 0xff);
+}
+void put32(std::string& out, uint32_t v) {
+    put16(out, static_cast<uint16_t>(v & 0xffff));
+    put16(out, static_cast<uint16_t>((v >> 16) & 0xffff));
+}
+
+std::string buildStoredZip(const std::vector<std::pair<std::string, std::string>>& entries) {
+    std::string zip, central;
+    for (const auto& [name, content] : entries) {
+        uint32_t localOff = static_cast<uint32_t>(zip.size());
+        put32(zip, 0x04034b50u);
+        put16(zip, 20); put16(zip, 0); put16(zip, 0); // version, flags, stored
+        put16(zip, 0); put16(zip, 0);                 // time, date
+        put32(zip, 0);                                // crc (unchecked)
+        put32(zip, static_cast<uint32_t>(content.size()));
+        put32(zip, static_cast<uint32_t>(content.size()));
+        put16(zip, static_cast<uint16_t>(name.size()));
+        put16(zip, 0);                                // extra len
+        zip += name;
+        zip += content;
+        put32(central, 0x02014b50u);
+        put16(central, 20); put16(central, 20);
+        put16(central, 0); put16(central, 0);
+        put16(central, 0); put16(central, 0);
+        put32(central, 0);
+        put32(central, static_cast<uint32_t>(content.size()));
+        put32(central, static_cast<uint32_t>(content.size()));
+        put16(central, static_cast<uint16_t>(name.size()));
+        put16(central, 0); put16(central, 0);         // extra, comment
+        put16(central, 0); put16(central, 0);         // disk, internal attrs
+        put32(central, 0);                            // external attrs
+        put32(central, localOff);
+        central += name;
+    }
+    uint32_t cdOff = static_cast<uint32_t>(zip.size());
+    zip += central;
+    put32(zip, 0x06054b50u);
+    put16(zip, 0); put16(zip, 0);
+    put16(zip, static_cast<uint16_t>(entries.size()));
+    put16(zip, static_cast<uint16_t>(entries.size()));
+    put32(zip, static_cast<uint32_t>(central.size()));
+    put32(zip, cdOff);
+    put16(zip, 0);
+    return zip;
+}
+
+std::string readAll(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+void writeAll(const std::filesystem::path& path, const std::string& data) {
+    std::ofstream out(path, std::ios::binary);
+    out << data;
+}
+
+// Runs one extraction case in a fresh temp subdirectory and returns
+// the directory so the caller can inspect the resulting state.
+std::filesystem::path zipCaseDir(const std::string& name) {
+    std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("wordshelper-zip-" + name);
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+bool extractFrom(const std::filesystem::path& dir, const std::string& zipBytes,
+                 std::string& error) {
+    std::filesystem::path zipPath = dir / "update.zip";
+    writeAll(zipPath, zipBytes);
+    std::filesystem::path dest = dir / "install";
+    std::filesystem::create_directories(dest);
+    return extractZip(zipPath.string(), dest.string(), &error);
+}
+
+void zipTests() {
+    // Baseline: every entry extracts with its exact contents.
+    {
+        auto dir = zipCaseDir("basic");
+        std::string err;
+        bool ok = extractFrom(dir, buildStoredZip({{"a.txt", "alpha"},
+                                                   {"b.txt", "beta"},
+                                                   {"c.txt", "gamma"}}),
+                              err);
+        auto inst = dir / "install";
+        check(ok, "zip: plain archive extracts");
+        check(readAll(inst / "a.txt") == "alpha" && readAll(inst / "b.txt") == "beta" &&
+                  readAll(inst / "c.txt") == "gamma",
+              "zip: all entries land with exact contents");
+        std::filesystem::remove_all(dir);
+    }
+    // A blocked middle entry (its target path is a directory — the
+    // stand-in for a target that cannot be opened for writing) is
+    // replaced via rename-aside, and the entries around it still land.
+    {
+        auto dir = zipCaseDir("blocked");
+        auto inst = dir / "install";
+        std::filesystem::create_directories(inst / "blocked.txt");
+        std::string err;
+        bool ok = extractFrom(dir, buildStoredZip({{"a.txt", "alpha"},
+                                                   {"blocked.txt", "replacement"},
+                                                   {"c.txt", "gamma"}}),
+                              err);
+        check(ok, "zip: blocked entry does not fail the archive (" + err + ")");
+        check(readAll(inst / "a.txt") == "alpha" && readAll(inst / "c.txt") == "gamma",
+              "zip: entries around the blocked one still land");
+        check(std::filesystem::is_regular_file(inst / "blocked.txt") &&
+                  readAll(inst / "blocked.txt") == "replacement",
+              "zip: blocked entry is written in place of the renamed-aside target");
+        check(std::filesystem::is_directory(inst / "blocked.txt.old"),
+              "zip: the unwritable target was renamed aside to .old");
+        std::filesystem::remove_all(dir);
+    }
+    // A truly unwritable entry (rename-aside impossible: the .old
+    // path is occupied by a non-empty directory) is reported — but
+    // the entries AFTER it are still extracted. This is the exact
+    // issue-#29 failure shape: the old extractor aborted at the bad
+    // entry and silently dropped everything behind it.
+    {
+        auto dir = zipCaseDir("hardfail");
+        auto inst = dir / "install";
+        std::filesystem::create_directories(inst / "blocked.txt");
+        std::filesystem::create_directories(inst / "blocked.txt.old");
+        writeAll(inst / "blocked.txt.old" / "occupant.txt", "x");
+        std::string err;
+        bool ok = extractFrom(dir, buildStoredZip({{"a.txt", "alpha"},
+                                                   {"blocked.txt", "replacement"},
+                                                   {"c.txt", "gamma"}}),
+                              err);
+        check(!ok, "zip: unwritable entry makes extraction report failure");
+        check(err.find("blocked.txt") != std::string::npos,
+              "zip: the failure names the entry (" + err + ")");
+        check(readAll(inst / "a.txt") == "alpha" && readAll(inst / "c.txt") == "gamma",
+              "zip: entries after the failed one are still extracted");
+        std::filesystem::remove_all(dir);
+    }
+    // The beta.9 layout with the updater's own image locked: entries
+    // are the two executables followed by a data file, and the
+    // updater exe's target cannot be opened for writing (directory
+    // stand-in). All three files must land.
+    {
+        auto dir = zipCaseDir("selfupdate");
+        auto inst = dir / "install";
+        std::filesystem::create_directories(inst / "WordsHelperUpdater.exe");
+        std::string err;
+        bool ok = extractFrom(dir, buildStoredZip({{"WordsHelper.exe", "new-main"},
+                                                   {"WordsHelperUpdater.exe", "new-updater"},
+                                                   {"words-wwf.txt", "wordlist"}}),
+                              err);
+        check(ok, "zip: self-update layout extracts fully (" + err + ")");
+        check(readAll(inst / "WordsHelper.exe") == "new-main" &&
+                  readAll(inst / "WordsHelperUpdater.exe") == "new-updater" &&
+                  readAll(inst / "words-wwf.txt") == "wordlist",
+              "zip: data file behind the locked updater image still lands");
+        std::filesystem::remove_all(dir);
+    }
+}
 
 } // namespace
 
@@ -107,6 +285,9 @@ int main() {
           "iniSet replaces a key in place, preserving the rest");
     std::string set3 = iniSet("channel=Beta\nchannel=Beta\n", "channel", "Stable");
     check(set3 == "channel=Stable\n", "iniSet drops duplicate keys");
+
+    // Zip extraction for the update helper (issue #29).
+    zipTests();
 
     // Auto-update prompt gating.
     check(shouldPromptForUpdate(true, true, false, false), "prompt: staged + idle -> prompt");
