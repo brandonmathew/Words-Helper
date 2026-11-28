@@ -27,7 +27,7 @@ inline const std::vector<KnownLayout>& knownLayouts() {
             kl.startCol = 5;
             kl.bonuses = {
                 { Bonus::TL, Bonus::None, Bonus::TW, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::TW, Bonus::None, Bonus::TL },
-                { Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None },
+                { Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None },
                 { Bonus::TW, Bonus::None, Bonus::TL, Bonus::None, Bonus::DL, Bonus::None, Bonus::DL, Bonus::None, Bonus::TL, Bonus::None, Bonus::TW },
                 { Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None },
                 { Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None },
@@ -35,7 +35,7 @@ inline const std::vector<KnownLayout>& knownLayouts() {
                 { Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None },
                 { Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None },
                 { Bonus::TW, Bonus::None, Bonus::TL, Bonus::None, Bonus::DL, Bonus::None, Bonus::DL, Bonus::None, Bonus::TL, Bonus::None, Bonus::TW },
-                { Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None },
+                { Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None },
                 { Bonus::TL, Bonus::None, Bonus::TW, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::TW, Bonus::None, Bonus::TL },
             };
             out.push_back(kl);
@@ -59,7 +59,7 @@ inline const std::vector<KnownLayout>& knownLayouts() {
                 { Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None },
                 { Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::None },
                 { Bonus::DL, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::DL },
-                { Bonus::None, Bonus::None, Bonus::DW, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::DW, Bonus::None, Bonus::None },
+                { Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None, Bonus::None },
                 { Bonus::None, Bonus::DW, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::TL, Bonus::None, Bonus::None, Bonus::None, Bonus::DW, Bonus::None },
                 { Bonus::TW, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::None, Bonus::TW, Bonus::None, Bonus::None, Bonus::None, Bonus::DL, Bonus::None, Bonus::None, Bonus::TW },
             };

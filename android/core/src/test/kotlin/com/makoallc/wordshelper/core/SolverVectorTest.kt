@@ -23,8 +23,8 @@ class SolverVectorTest {
         /** C++ reference results: id -> "<word> <score> <direction> <startRow,startCol>". */
         val cppReference = mapOf(
             "real-wwf-empty-11x11" to "BEAN 8 across 5,2",
-            "real-wwf-midgame-11x11" to "DAM 11 across 10,0",
-            "real-playscrabble-daunt-15x15" to "POKED 22 down 3,5",
+            "real-wwf-midgame-11x11" to "OAK 18 across 9,5",
+            "real-playscrabble-daunt-15x15" to "POKED 13 down 3,6",
         )
     }
 
