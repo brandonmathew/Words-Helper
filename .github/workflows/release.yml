@@ -1,0 +1,111 @@
+name: Release
+
+# Publishes a GitHub release with BOTH platform assets:
+#   WordsHelper-<version>.apk (+ .sha256)  — signed Android build
+#   WordsHelper-<version>.zip (+ .sha256)  — Windows portable zip
+# Run it manually from the beta branch for beta prereleases, or from
+# main (with prerelease=false) for stable releases. The apps' in-app
+# updaters read exactly these asset names.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version name, e.g. 1.0.0-beta.1'
+        required: true
+        default: '1.0.0-beta.1'
+      prerelease:
+        description: 'Mark as prerelease (beta channel)'
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/words-helper.p12"
+          echo "WH_KEYSTORE_FILE=$RUNNER_TEMP/words-helper.p12" >> "$GITHUB_ENV"
+          echo "WH_VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+          echo "WH_VERSION_NAME=${{ inputs.version }}" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          WH_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          WH_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          WH_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :core:test :app:assembleRelease
+      - name: Package APK asset
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk \
+             "dist/WordsHelper-${{ inputs.version }}.apk"
+          cd dist
+          sha256sum "WordsHelper-${{ inputs.version }}.apk" \
+            > "WordsHelper-${{ inputs.version }}.apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-dist
+          path: dist/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release -DWORDS_HELPER_VERSION=${{ inputs.version }}
+      - name: Build
+        run: cmake --build windows/build --config Release -j 2
+      - name: Test
+        run: ctest --test-dir windows/build -C Release --output-on-failure
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item windows/build/Release/WordsHelper.exe dist/
+          Copy-Item windows/build/Release/WordsHelperUpdater.exe dist/
+          $zip = "WordsHelper-${{ inputs.version }}.zip"
+          Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe -DestinationPath "dist/$zip"
+          Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe
+          $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File -Encoding ascii "dist/$zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/*
+
+  release:
+    runs-on: ubuntu-latest
+    needs: [android, windows]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la dist
+          FLAGS="--title \"Words Helper v${{ inputs.version }}\" --generate-notes"
+          if [ "${{ inputs.prerelease }}" = "true" ]; then FLAGS="$FLAGS --prerelease"; fi
+          if gh release view "v${{ inputs.version }}" >/dev/null 2>&1; then
+            gh release upload "v${{ inputs.version }}" dist/* --clobber
+          else
+            eval gh release create "v${{ inputs.version }}" dist/* $FLAGS
+          fi

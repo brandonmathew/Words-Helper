@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "WordsHelper"
-include(":core")
+include(":core", ":app")
