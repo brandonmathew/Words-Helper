@@ -354,7 +354,7 @@
   },
   {
    "id": "real-wwf-empty-11x11",
-   "description": "Fixture: Brandon's empty Words With Friends board vs Kaimana. Rack EANBOT plus one empty slot (modelled as 6 tiles). Bonus map transcribed from the screenshot; Stage 2 re-verifies it.",
+   "description": "Fixture: Brandon's empty Words With Friends board vs Kaimana. Rack EANBOT plus one empty slot (modelled as 6 tiles). Bonus map transcribed from the screenshot; Stage 2 re-verified it and corrected it (2026-11-28, issue #11): DW at (1,5) and (9,5) added.",
    "size": 11,
    "bonuses": [
     {
@@ -380,6 +380,11 @@
     {
      "row": 1,
      "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 5,
      "type": "DW"
     },
     {
@@ -500,6 +505,11 @@
     {
      "row": 9,
      "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 9,
+     "col": 5,
      "type": "DW"
     },
     {
@@ -604,7 +614,7 @@
   },
   {
    "id": "real-wwf-midgame-11x11",
-   "description": "Fixture: Brandon 75 vs Kaimana 99. Board words JOBS, UEERS, SWORDS, AVES, NAM, NEXT. Rack KOUDTIA. Bonus map as real-wwf-empty-11x11.",
+   "description": "Fixture: Brandon 75 vs Kaimana 99. Board words JOBS, UEERS, SWORDS, AVES, NAM, NEXT. Rack KOUDTIA. Bonus map as real-wwf-empty-11x11 (including the 2026-11-28 DW corrections at (1,5) and (9,5)).",
    "size": 11,
    "bonuses": [
     {
@@ -630,6 +640,11 @@
     {
      "row": 1,
      "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 5,
      "type": "DW"
     },
     {
@@ -750,6 +765,11 @@
     {
      "row": 9,
      "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 9,
+     "col": 5,
      "type": "DW"
     },
     {
@@ -883,7 +903,7 @@
   },
   {
    "id": "real-playscrabble-daunt-15x15",
-   "description": "Fixture: PlayScrabble.com game vs Zoey. DAUNT across row 8 (F8-J8, 0-based row 7 cols 5-9). Rack UOOEQKP. Scrabble letter values and standard Scrabble bonus map, bingo 50.",
+   "description": "Fixture: PlayScrabble.com game vs Zoey. DAUNT across row 8 (G8-K8, 0-based row 7 cols 6-10). Rack UOOEQKP. Scrabble letter values and standard Scrabble bonus map, bingo 50. Corrected 2026-11-28 (issue #11): DAUNT was transcribed one column left (F8-J8), and row-12 DLs are at (12,6)/(12,8), not (12,3)/(12,11).",
    "size": 15,
    "bonuses": [
     {
@@ -1173,12 +1193,12 @@
     },
     {
      "row": 12,
-     "col": 3,
+     "col": 6,
      "type": "DL"
     },
     {
      "row": 12,
-     "col": 11,
+     "col": 8,
      "type": "DL"
     },
     {
@@ -1235,7 +1255,7 @@
     "...............",
     "...............",
     "...............",
-    ".....DAUNT.....",
+    "......DAUNT....",
     "...............",
     "...............",
     "...............",
