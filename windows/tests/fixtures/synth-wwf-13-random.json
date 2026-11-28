@@ -1,0 +1,214 @@
+{
+ "id": "synth-wwf-13-random",
+ "size": 13,
+ "rect": [
+  134,
+  235,
+  810,
+  911
+ ],
+ "start": [
+  6,
+  6
+ ],
+ "board": [
+  ".............",
+  ".............",
+  ".............",
+  "...TRAIN.....",
+  ".............",
+  ".............",
+  ".....H.......",
+  ".....O.......",
+  ".....U.......",
+  "..PLUM.......",
+  ".....E.......",
+  ".............",
+  "............."
+ ],
+ "bonuses": [
+  {
+   "row": 0,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 0,
+   "col": 10,
+   "type": "TW"
+  },
+  {
+   "row": 1,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 1,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 1,
+   "col": 5,
+   "type": "DL"
+  },
+  {
+   "row": 1,
+   "col": 7,
+   "type": "DL"
+  },
+  {
+   "row": 1,
+   "col": 9,
+   "type": "DW"
+  },
+  {
+   "row": 1,
+   "col": 10,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 1,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 11,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 12,
+   "type": "TW"
+  },
+  {
+   "row": 3,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 11,
+   "type": "DW"
+  },
+  {
+   "row": 5,
+   "col": 1,
+   "type": "DL"
+  },
+  {
+   "row": 5,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 5,
+   "col": 11,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 5,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 7,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 1,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 11,
+   "type": "DL"
+  },
+  {
+   "row": 9,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 9,
+   "col": 11,
+   "type": "DW"
+  },
+  {
+   "row": 10,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 10,
+   "col": 1,
+   "type": "TW"
+  },
+  {
+   "row": 10,
+   "col": 11,
+   "type": "TW"
+  },
+  {
+   "row": 10,
+   "col": 12,
+   "type": "TW"
+  },
+  {
+   "row": 11,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 11,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 11,
+   "col": 5,
+   "type": "DL"
+  },
+  {
+   "row": 11,
+   "col": 7,
+   "type": "DL"
+  },
+  {
+   "row": 11,
+   "col": 9,
+   "type": "DW"
+  },
+  {
+   "row": 11,
+   "col": 10,
+   "type": "TW"
+  },
+  {
+   "row": 12,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 12,
+   "col": 10,
+   "type": "TW"
+  }
+ ],
+ "rack": "EANBOT",
+ "rackDisplay": "EANBOT?",
+ "bonusCheck": "visible"
+}

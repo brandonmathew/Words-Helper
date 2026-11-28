@@ -1,0 +1,150 @@
+{
+ "id": "synth-dark-9-random",
+ "size": 9,
+ "rect": [
+  216,
+  155,
+  756,
+  695
+ ],
+ "start": [
+  4,
+  4
+ ],
+ "board": [
+  ".........",
+  ".........",
+  ".........",
+  ".........",
+  ".........",
+  ".........",
+  ".........",
+  ".........",
+  "........."
+ ],
+ "bonuses": [
+  {
+   "row": 0,
+   "col": 3,
+   "type": "DL"
+  },
+  {
+   "row": 0,
+   "col": 5,
+   "type": "DL"
+  },
+  {
+   "row": 1,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 1,
+   "col": 5,
+   "type": "DW"
+  },
+  {
+   "row": 2,
+   "col": 3,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 5,
+   "type": "TW"
+  },
+  {
+   "row": 3,
+   "col": 0,
+   "type": "DL"
+  },
+  {
+   "row": 3,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 3,
+   "col": 6,
+   "type": "TW"
+  },
+  {
+   "row": 3,
+   "col": 7,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 5,
+   "col": 0,
+   "type": "DL"
+  },
+  {
+   "row": 5,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 5,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 5,
+   "col": 6,
+   "type": "TW"
+  },
+  {
+   "row": 5,
+   "col": 7,
+   "type": "DW"
+  },
+  {
+   "row": 5,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 3,
+   "type": "TW"
+  },
+  {
+   "row": 6,
+   "col": 5,
+   "type": "TW"
+  },
+  {
+   "row": 7,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 7,
+   "col": 5,
+   "type": "DW"
+  },
+  {
+   "row": 8,
+   "col": 3,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 5,
+   "type": "DL"
+  }
+ ],
+ "rack": "QZAEIOU",
+ "rackDisplay": "QZAEIOU",
+ "bonusCheck": "full"
+}

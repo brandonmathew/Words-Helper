@@ -1,0 +1,202 @@
+{
+ "id": "synth-wwf-11",
+ "size": 11,
+ "rect": [
+  281,
+  203,
+  941,
+  863
+ ],
+ "start": [
+  5,
+  5
+ ],
+ "board": [
+  "...........",
+  "...........",
+  "J..........",
+  "O..........",
+  "B..........",
+  "SWORDS.....",
+  "...A.......",
+  "...V.......",
+  "..NEXT.....",
+  "...S.......",
+  "..........."
+ ],
+ "bonuses": [
+  {
+   "row": 0,
+   "col": 0,
+   "type": "TL"
+  },
+  {
+   "row": 0,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 0,
+   "col": 8,
+   "type": "TW"
+  },
+  {
+   "row": 0,
+   "col": 10,
+   "type": "TL"
+  },
+  {
+   "row": 1,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 1,
+   "col": 9,
+   "type": "DW"
+  },
+  {
+   "row": 2,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 2,
+   "col": 2,
+   "type": "TL"
+  },
+  {
+   "row": 2,
+   "col": 4,
+   "type": "DL"
+  },
+  {
+   "row": 2,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 2,
+   "col": 8,
+   "type": "TL"
+  },
+  {
+   "row": 2,
+   "col": 10,
+   "type": "TW"
+  },
+  {
+   "row": 3,
+   "col": 3,
+   "type": "TL"
+  },
+  {
+   "row": 3,
+   "col": 7,
+   "type": "TL"
+  },
+  {
+   "row": 4,
+   "col": 2,
+   "type": "DL"
+  },
+  {
+   "row": 4,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 5,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 5,
+   "col": 9,
+   "type": "DW"
+  },
+  {
+   "row": 6,
+   "col": 2,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 3,
+   "type": "TL"
+  },
+  {
+   "row": 7,
+   "col": 7,
+   "type": "TL"
+  },
+  {
+   "row": 8,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 8,
+   "col": 2,
+   "type": "TL"
+  },
+  {
+   "row": 8,
+   "col": 4,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 8,
+   "type": "TL"
+  },
+  {
+   "row": 8,
+   "col": 10,
+   "type": "TW"
+  },
+  {
+   "row": 9,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 9,
+   "col": 9,
+   "type": "DW"
+  },
+  {
+   "row": 10,
+   "col": 0,
+   "type": "TL"
+  },
+  {
+   "row": 10,
+   "col": 2,
+   "type": "TW"
+  },
+  {
+   "row": 10,
+   "col": 8,
+   "type": "TW"
+  },
+  {
+   "row": 10,
+   "col": 10,
+   "type": "TL"
+  }
+ ],
+ "rack": "KOUDTIA",
+ "rackDisplay": "KOUDTIA",
+ "bonusCheck": "full"
+}
