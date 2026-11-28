@@ -3,11 +3,17 @@ name: Release
 # Publishes a GitHub release with BOTH platform assets:
 #   WordsHelper-<version>.apk (+ .sha256)  — signed Android build
 #   WordsHelper-<version>.zip (+ .sha256)  — Windows portable zip
-# Run it manually from the beta branch for beta prereleases, or from
-# main (with prerelease=false) for stable releases. The apps' in-app
-# updaters read exactly these asset names.
+#
+# Trigger by pushing a version tag (v<version>) on beta for beta
+# prereleases or on main for stable releases: the version comes from
+# the tag, and a tag containing '-' (e.g. 1.0.0-beta.1) is published
+# as a prerelease. Manual dispatch is also available once this file
+# exists on the default branch. The apps' in-app updaters read
+# exactly these asset names.
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
@@ -24,8 +30,28 @@ permissions:
   contents: write
 
 jobs:
+  vars:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.vars.outputs.version }}
+      prerelease: ${{ steps.vars.outputs.prerelease }}
+    steps:
+      - id: vars
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if echo "$VERSION" | grep -q '-'; then PRE=true; else PRE=false; fi
+          else
+            VERSION="${{ inputs.version }}"
+            PRE="${{ inputs.prerelease }}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION (prerelease: $PRE)"
+
   android:
     runs-on: ubuntu-latest
+    needs: vars
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,7 +67,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/words-helper.p12"
           echo "WH_KEYSTORE_FILE=$RUNNER_TEMP/words-helper.p12" >> "$GITHUB_ENV"
           echo "WH_VERSION_CODE=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
-          echo "WH_VERSION_NAME=${{ inputs.version }}" >> "$GITHUB_ENV"
+          echo "WH_VERSION_NAME=${{ needs.vars.outputs.version }}" >> "$GITHUB_ENV"
       - name: Build signed release APK
         working-directory: android
         env:
@@ -53,10 +79,10 @@ jobs:
         run: |
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk \
-             "dist/WordsHelper-${{ inputs.version }}.apk"
+             "dist/WordsHelper-${{ needs.vars.outputs.version }}.apk"
           cd dist
-          sha256sum "WordsHelper-${{ inputs.version }}.apk" \
-            > "WordsHelper-${{ inputs.version }}.apk.sha256"
+          sha256sum "WordsHelper-${{ needs.vars.outputs.version }}.apk" \
+            > "WordsHelper-${{ needs.vars.outputs.version }}.apk.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: android-dist
@@ -64,10 +90,11 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    needs: vars
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release -DWORDS_HELPER_VERSION=${{ inputs.version }}
+        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release -DWORDS_HELPER_VERSION=${{ needs.vars.outputs.version }}
       - name: Build
         run: cmake --build windows/build --config Release -j 2
       - name: Test
@@ -78,7 +105,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item windows/build/Release/WordsHelper.exe dist/
           Copy-Item windows/build/Release/WordsHelperUpdater.exe dist/
-          $zip = "WordsHelper-${{ inputs.version }}.zip"
+          $zip = "WordsHelper-${{ needs.vars.outputs.version }}.zip"
           Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe -DestinationPath "dist/$zip"
           Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe
           $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
@@ -90,7 +117,7 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [android, windows]
+    needs: [vars, android, windows]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -102,10 +129,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la dist
-          FLAGS="--title \"Words Helper v${{ inputs.version }}\" --generate-notes"
-          if [ "${{ inputs.prerelease }}" = "true" ]; then FLAGS="$FLAGS --prerelease"; fi
-          if gh release view "v${{ inputs.version }}" >/dev/null 2>&1; then
-            gh release upload "v${{ inputs.version }}" dist/* --clobber
+          VERSION="${{ needs.vars.outputs.version }}"
+          FLAGS="--title \"Words Helper v$VERSION\" --generate-notes"
+          if [ "${{ needs.vars.outputs.prerelease }}" = "true" ]; then
+            FLAGS="$FLAGS --prerelease"
+          fi
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" dist/* --clobber
           else
-            eval gh release create "v${{ inputs.version }}" dist/* $FLAGS
+            eval gh release create "v$VERSION" dist/* $FLAGS
           fi
