@@ -145,6 +145,33 @@ bool inflate(const unsigned char* data, size_t size, std::vector<unsigned char>&
     return !br.fail;
 }
 
+// Writes one extracted entry. If the target cannot be opened for
+// writing — the classic case is a running program image, which Windows
+// locks against write opens — the existing file is renamed aside to
+// "<path>.old" (renaming a running image is allowed) and the write is
+// retried in its place. Returns false and sets *error when the entry
+// could not be written either way.
+bool writeEntry(const std::filesystem::path& outPath,
+                const std::vector<unsigned char>& content, std::string* error) {
+    auto tryWrite = [&]() {
+        std::ofstream out(outPath, std::ios::binary);
+        if (!out) return false;
+        out.write(reinterpret_cast<const char*>(content.data()),
+                  static_cast<std::streamsize>(content.size()));
+        return static_cast<bool>(out);
+    };
+    if (tryWrite()) return true;
+    std::error_code ec;
+    std::filesystem::path aside = outPath;
+    aside += ".old";
+    std::filesystem::remove(aside, ec); // clear any stale leftover first
+    ec.clear();
+    std::filesystem::rename(outPath, aside, ec);
+    if (!ec && tryWrite()) return true;
+    if (error) *error = "cannot write " + outPath.string();
+    return false;
+}
+
 uint16_t rd16(const unsigned char* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
 uint32_t rd32(const unsigned char* p) {
     return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
@@ -177,6 +204,15 @@ bool extractZip(const std::string& zipPath, const std::string& destDir, std::str
     uint32_t cdCount = rd16(&zip[eocd + 10]);
     size_t pos = rd32(&zip[eocd + 16]);
     bool any = false;
+    // Per-entry failures are collected here, never fatal: one bad or
+    // unwritable entry must not silently drop the entries after it
+    // (issue #29 — the wordlists sat behind the updater's own locked
+    // program image and never landed).
+    std::string entryErrors;
+    auto noteFailure = [&](const std::string& msg) {
+        if (!entryErrors.empty()) entryErrors += "; ";
+        entryErrors += msg;
+    };
     for (uint32_t entry = 0; entry < cdCount; ++entry) {
         if (pos + 46 > zip.size() || rd32(&zip[pos]) != 0x02014b50u)
             return failWith("bad central directory entry");
@@ -190,12 +226,17 @@ bool extractZip(const std::string& zipPath, const std::string& destDir, std::str
         if (pos + 46 + nameLen > zip.size()) return failWith("truncated central directory");
         std::string name(reinterpret_cast<const char*>(&zip[pos + 46]), nameLen);
         pos += 46 + nameLen + extraLen + commentLen;
-        if (localOff + 30 > zip.size() || rd32(&zip[localOff]) != 0x04034b50u)
-            return failWith("bad local header for " + name);
+        if (localOff + 30 > zip.size() || rd32(&zip[localOff]) != 0x04034b50u) {
+            noteFailure("bad local header for " + name);
+            continue;
+        }
         uint16_t lNameLen = rd16(&zip[localOff + 26]);
         uint16_t lExtraLen = rd16(&zip[localOff + 28]);
         size_t dataOff = localOff + 30 + lNameLen + lExtraLen;
-        if (dataOff + compSize > zip.size()) return failWith("truncated zip entry");
+        if (dataOff + compSize > zip.size()) {
+            noteFailure("truncated zip entry " + name);
+            continue;
+        }
         const unsigned char* data = &zip[dataOff];
         any = true;
 
@@ -203,8 +244,10 @@ bool extractZip(const std::string& zipPath, const std::string& destDir, std::str
         for (char& ch : name) if (ch == '\\') ch = '/';
         if (name.empty()) continue;
         if (name.front() == '/' || name.find("..") != std::string::npos ||
-            (name.size() >= 2 && name[1] == ':'))
-            return failWith("unsafe path in zip: " + name);
+            (name.size() >= 2 && name[1] == ':')) {
+            noteFailure("unsafe path in zip: " + name);
+            continue;
+        }
         std::filesystem::path outPath = std::filesystem::path(destDir) / name;
         if (name.back() == '/') {
             std::filesystem::create_directories(outPath, ec);
@@ -214,19 +257,24 @@ bool extractZip(const std::string& zipPath, const std::string& destDir, std::str
         if (method == 0) {
             content.assign(data, data + compSize);
         } else if (method == 8) {
-            if (!inflate(data, compSize, content)) return failWith("inflate failed for " + name);
+            if (!inflate(data, compSize, content)) {
+                noteFailure("inflate failed for " + name);
+                continue;
+            }
         } else {
-            return failWith("unsupported compression method in zip");
+            noteFailure("unsupported compression method in zip");
+            continue;
         }
-        if (content.size() != rawSize) return failWith("size mismatch for " + name);
+        if (content.size() != rawSize) {
+            noteFailure("size mismatch for " + name);
+            continue;
+        }
         std::filesystem::create_directories(outPath.parent_path(), ec);
-        std::ofstream out(outPath, std::ios::binary);
-        if (!out) return failWith("cannot write " + outPath.string());
-        out.write(reinterpret_cast<const char*>(content.data()),
-                  static_cast<std::streamsize>(content.size()));
-        if (!out) return failWith("write failed for " + outPath.string());
+        std::string writeError;
+        if (!writeEntry(outPath, content, &writeError)) noteFailure(writeError);
     }
     if (!any) return failWith("no entries found (not a zip or empty)");
+    if (!entryErrors.empty()) return failWith(entryErrors);
     return true;
 }
 
