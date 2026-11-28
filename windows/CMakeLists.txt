@@ -21,9 +21,11 @@ add_library(words_helper_solver STATIC
   src/json.cpp
   src/sha256.cpp
   src/updater.cpp
-  src/zip_extract.cpp)
+  src/zip_extract.cpp
+  src/detect.cpp)
 target_include_directories(words_helper_solver PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party
   ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(WIN32)
   target_link_libraries(words_helper_solver PUBLIC winhttp)
@@ -36,6 +38,17 @@ add_executable(solver_tests
   tests/checker.cpp)
 target_link_libraries(solver_tests PRIVATE words_helper_solver)
 add_test(NAME solver_tests COMMAND solver_tests)
+
+# Offline detection harness + synthetic-fixture detection tests (Stage 2).
+add_executable(WordsHelperDetect
+  src/detect_cli.cpp
+  tests/checker.cpp)
+target_link_libraries(WordsHelperDetect PRIVATE words_helper_solver)
+target_include_directories(WordsHelperDetect PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+
+add_executable(detect_tests tests/detect_tests.cpp)
+target_link_libraries(detect_tests PRIVATE words_helper_solver)
+add_test(NAME detect_tests COMMAND detect_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures)
 
 # Update helper. Portable console executable; the process-wait and
 # relaunch steps are Win32-only inside the source.
