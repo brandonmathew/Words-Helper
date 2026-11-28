@@ -120,7 +120,7 @@ jobs:
       - name: Verify compiled-in version
         shell: pwsh
         run: |
-          $want = '"#define WORDS_HELPER_VERSION "' + $env:WH_RELEASE_VERSION + '"'
+          $want = '#define WORDS_HELPER_VERSION "' + $env:WH_RELEASE_VERSION + '"'
           $got = Get-Content windows/build/generated/version.h |
                  Where-Object { $_ -like '#define WORDS_HELPER_VERSION*' }
           if ($got -ne $want) {
