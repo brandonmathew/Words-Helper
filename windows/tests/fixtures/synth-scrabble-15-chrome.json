@@ -1,0 +1,341 @@
+{
+ "id": "synth-scrabble-15-chrome",
+ "size": 15,
+ "rect": [
+  266,
+  160,
+  1166,
+  1060
+ ],
+ "start": [
+  7,
+  7
+ ],
+ "board": [
+  "...............",
+  "...............",
+  "...............",
+  "...............",
+  ".......W.......",
+  ".......A.......",
+  ".......I.......",
+  ".......S.......",
+  ".......T.......",
+  "...............",
+  "...............",
+  "...............",
+  "...............",
+  "...............",
+  "..............."
+ ],
+ "bonuses": [
+  {
+   "row": 0,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 0,
+   "col": 3,
+   "type": "DL"
+  },
+  {
+   "row": 0,
+   "col": 7,
+   "type": "TW"
+  },
+  {
+   "row": 0,
+   "col": 11,
+   "type": "DL"
+  },
+  {
+   "row": 0,
+   "col": 14,
+   "type": "TW"
+  },
+  {
+   "row": 1,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 1,
+   "col": 5,
+   "type": "TL"
+  },
+  {
+   "row": 1,
+   "col": 9,
+   "type": "TL"
+  },
+  {
+   "row": 1,
+   "col": 13,
+   "type": "DW"
+  },
+  {
+   "row": 2,
+   "col": 2,
+   "type": "DW"
+  },
+  {
+   "row": 2,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 2,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 2,
+   "col": 12,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 0,
+   "type": "DL"
+  },
+  {
+   "row": 3,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 7,
+   "type": "DL"
+  },
+  {
+   "row": 3,
+   "col": 11,
+   "type": "DW"
+  },
+  {
+   "row": 3,
+   "col": 14,
+   "type": "DL"
+  },
+  {
+   "row": 4,
+   "col": 4,
+   "type": "DW"
+  },
+  {
+   "row": 4,
+   "col": 10,
+   "type": "DW"
+  },
+  {
+   "row": 5,
+   "col": 1,
+   "type": "TL"
+  },
+  {
+   "row": 5,
+   "col": 5,
+   "type": "TL"
+  },
+  {
+   "row": 5,
+   "col": 9,
+   "type": "TL"
+  },
+  {
+   "row": 5,
+   "col": 13,
+   "type": "TL"
+  },
+  {
+   "row": 6,
+   "col": 2,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 6,
+   "col": 12,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 7,
+   "col": 3,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 7,
+   "type": "DW"
+  },
+  {
+   "row": 7,
+   "col": 11,
+   "type": "DL"
+  },
+  {
+   "row": 7,
+   "col": 14,
+   "type": "TW"
+  },
+  {
+   "row": 8,
+   "col": 2,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 8,
+   "col": 12,
+   "type": "DL"
+  },
+  {
+   "row": 9,
+   "col": 1,
+   "type": "TL"
+  },
+  {
+   "row": 9,
+   "col": 5,
+   "type": "TL"
+  },
+  {
+   "row": 9,
+   "col": 9,
+   "type": "TL"
+  },
+  {
+   "row": 9,
+   "col": 13,
+   "type": "TL"
+  },
+  {
+   "row": 10,
+   "col": 4,
+   "type": "DW"
+  },
+  {
+   "row": 10,
+   "col": 10,
+   "type": "DW"
+  },
+  {
+   "row": 11,
+   "col": 0,
+   "type": "DL"
+  },
+  {
+   "row": 11,
+   "col": 3,
+   "type": "DW"
+  },
+  {
+   "row": 11,
+   "col": 7,
+   "type": "DL"
+  },
+  {
+   "row": 11,
+   "col": 11,
+   "type": "DW"
+  },
+  {
+   "row": 11,
+   "col": 14,
+   "type": "DL"
+  },
+  {
+   "row": 12,
+   "col": 2,
+   "type": "DW"
+  },
+  {
+   "row": 12,
+   "col": 6,
+   "type": "DL"
+  },
+  {
+   "row": 12,
+   "col": 8,
+   "type": "DL"
+  },
+  {
+   "row": 12,
+   "col": 12,
+   "type": "DW"
+  },
+  {
+   "row": 13,
+   "col": 1,
+   "type": "DW"
+  },
+  {
+   "row": 13,
+   "col": 5,
+   "type": "TL"
+  },
+  {
+   "row": 13,
+   "col": 9,
+   "type": "TL"
+  },
+  {
+   "row": 13,
+   "col": 13,
+   "type": "DW"
+  },
+  {
+   "row": 14,
+   "col": 0,
+   "type": "TW"
+  },
+  {
+   "row": 14,
+   "col": 3,
+   "type": "DL"
+  },
+  {
+   "row": 14,
+   "col": 7,
+   "type": "TW"
+  },
+  {
+   "row": 14,
+   "col": 11,
+   "type": "DL"
+  },
+  {
+   "row": 14,
+   "col": 14,
+   "type": "TW"
+  }
+ ],
+ "rack": "EAATDKO",
+ "rackDisplay": "EAATDKO",
+ "bonusCheck": "full"
+}

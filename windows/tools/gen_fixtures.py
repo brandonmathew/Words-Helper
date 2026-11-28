@@ -76,17 +76,23 @@ def random_layout(rng, n, count=30):
 
 
 def render(fid, style, n, bonuses, start, tiles, rack, seed, bonus_check,
-           mini_row=False):
+           mini_row=False, chrome=False):
     """tiles: dict (r,c)->letter. rack: string with '?' for an empty slot."""
     rng = random.Random(seed)
     pitch = rng.choice([38, 44, 52, 60])
     board_px = pitch * n
     margin_l = rng.randrange(60, 300)
     margin_t = rng.randrange(60, 260)
+    if chrome:
+        # Room for the toolbar band two pitches above the board.
+        margin_t = max(margin_t, 2 * pitch + 40)
     rack_tile = int(pitch * (1.7 if style is WWF else 1.3))
     rack_gap = 6
     rack_w = rack_tile * 7 + rack_gap * 6
     W = margin_l + max(board_px, rack_w) + rng.randrange(60, 320)
+    if chrome:
+        # Room for the side panel two pitches right of the board.
+        W = max(W, margin_l + board_px + 2 * pitch + 180)
     H = margin_t + board_px + rack_tile + rng.randrange(90, 200)
     img = Image.new("RGB", (W, H), style["page"])
     d = ImageDraw.Draw(img)
@@ -145,6 +151,23 @@ def render(fid, style, n, bonuses, start, tiles, rack, seed, bonus_check,
             d.rounded_rectangle([x0, mt, x0 + small, mt + small], 3, fill=style["tile"])
             draw_centered(d, (x0, mt, x0 + small, mt + small), ch, font(int(small * 0.5)),
                           style["tile_text"])
+    if chrome:
+        # Browser-chrome / side-panel edges in the shape of issue #33:
+        # a strong full-width horizontal edge exactly two pitches above
+        # the board (a toolbar's lower edge), NO edge one pitch above
+        # the board, a strong vertical edge two pitches right of the
+        # board (a side panel's border), and a weaker partial-height
+        # vertical edge one pitch right (panel content). A lattice
+        # scorer that ignores its weakest lines extends the board over
+        # these and reports 17x17; the ground truth stays 15x15.
+        edge_y = by - 2 * pitch
+        d.rectangle([0, edge_y - pitch // 2, W - 1, edge_y], fill=(96, 100, 118))
+        panel_x = bx + board_px + 2 * pitch
+        d.rectangle([panel_x, by + pitch, panel_x + 150, by + board_px],
+                    fill=(44, 46, 60))
+        weak_x = bx + board_px + pitch
+        d.rectangle([weak_x, by + board_px // 4, weak_x + 3,
+                     by + (3 * board_px) // 4], fill=(120, 126, 146))
     os.makedirs(OUT, exist_ok=True)
     img.save(os.path.join(OUT, fid + ".png"))
     board = ["".join(tiles.get((r, c), ".") for c in range(n)) for r in range(n)]
@@ -202,6 +225,15 @@ def main():
     lay9 = random_layout(rng, 9, count=18)
     render("synth-dark-9-random", DARK, 9, lay9, (4, 4), {},
            "QZAEIOU", 9, "full")
+
+    # Issue #33 regression shape: a lone first word on a 15x15 board
+    # (WAIST down column H, as in the real frame) surrounded by
+    # browser-chrome and side-panel edges two cells out.
+    tiles = {}
+    for i, ch in enumerate("WAIST"):
+        tiles[(4 + i, 7)] = ch
+    render("synth-scrabble-15-chrome", DARK, 15, scr_bonuses, scr_start,
+           tiles, "EAATDKO", 17, "full", chrome=True)
     return 0
 
 
