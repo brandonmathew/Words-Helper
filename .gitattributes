@@ -1,0 +1,3 @@
+# The bundled dictionary is hashed data (see shared/dictionary/ENABLE-NOTICE.md):
+# never let checkout line-ending conversion change its bytes.
+shared/dictionary/enable1.txt -text
