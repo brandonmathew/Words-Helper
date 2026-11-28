@@ -472,6 +472,13 @@ void startAutoCheck(HWND hwnd) {
     if (g_autoChecked || g_autoCheckRunning) return;
     if (!g_autoUpdate) return;
     g_autoChecked = true;
+    // Pace automatic checks: the unauthenticated GitHub API allows only
+    // 60 requests/hour/IP, and heavy relaunching used to burn through
+    // it. At most one automatic check per interval; a manual check
+    // always goes through (and refreshes the timestamp).
+    if (!wordshelper::autoCheckDue(wordshelper::loadLastCheckEpoch(),
+                                   wordshelper::nowEpochSeconds()))
+        return;
     if (g_updateThread.joinable()) g_updateThread.detach();
     g_autoCheckRunning = true;
     Channel channel = g_channel;

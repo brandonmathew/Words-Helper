@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 
 namespace wordshelper {
 
@@ -34,9 +35,47 @@ struct UpdateInfo {
 UpdateInfo selectUpdate(const std::string& releasesJson, Channel channel,
                         const std::string& currentVersion);
 
+// Pure classification of one HTTP response from the releases API.
+// A 200 response is interpreted exactly like selectUpdate. Any other
+// status is a failure whose error names the status code — and, when the
+// body is a GitHub error object, carries GitHub's own "message" text
+// (e.g. the rate-limit wording) so different failures no longer collapse
+// into one generic parse error.
+UpdateInfo interpretReleasesResponse(const std::string& body, int httpStatus,
+                                     Channel channel,
+                                     const std::string& currentVersion);
+
+// Extracts release tags ("v1.0.0-beta.10") from the repo's releases Atom
+// feed, in feed order (newest first), duplicates removed. The feed is
+// served from github.com rather than the API, so it is not subject to
+// the API's unauthenticated rate limit; it is the update check's
+// fallback when the API errors.
+std::vector<std::string> parseReleaseTagsFromAtom(const std::string& atomXml);
+
+// Pure selection over Atom-feed tags, used only by the fallback path.
+// Prerelease-ness is derived from the tag's semver prerelease suffix,
+// matching how this repo tags betas (v<version>-beta.N) versus stable
+// releases (v<version>). The asset URLs are the deterministic
+// releases/download ones; the downloaded zip still goes through the
+// usual SHA-256 verification before anything is installed.
+UpdateInfo selectUpdateFromTags(const std::vector<std::string>& tags,
+                                Channel channel,
+                                const std::string& currentVersion);
+
+// Automatic-check pacing: at most one automatic update check per
+// interval, persisted as a "lastcheck" epoch-seconds key in
+// WordsHelper.ini. Manual checks always go through (and also record
+// their time). nowEpochSeconds wraps the wall clock for the call sites.
+constexpr long long kAutoCheckMinIntervalSeconds = 30 * 60;
+long long nowEpochSeconds();
+bool autoCheckDue(long long lastCheckEpoch, long long nowEpoch);
+long long loadLastCheckEpoch();
+void saveLastCheckEpoch(long long epoch);
+
 // Loads/saves settings in a small config file that lives next to the
-// executable (WordsHelper.ini). Keys: channel=Stable|Beta and
-// autoupdate=On|Off. Saving one key preserves the others.
+// executable (WordsHelper.ini). Keys: channel=Stable|Beta,
+// autoupdate=On|Off, and lastcheck=<epoch seconds>. Saving one key
+// preserves the others.
 Channel loadChannel();
 void saveChannel(Channel c);
 
