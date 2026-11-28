@@ -2,9 +2,15 @@
 //
 // Capture: PrintWindow with PW_RENDERFULLCONTENT renders the target
 // window's own surface, so browser windows (hardware-accelerated) come
-// through even when another window covers them. A screen BitBlt of the
-// client area is the fallback when PrintWindow fails or returns a
-// blank frame.
+// through even when another window covers them. PrintWindow draws the
+// WHOLE window — frame included — anchored at the bitmap's top-left
+// corner, so the capture renders at full window size and then crops
+// the client area out (see clientOffsetInWindow); feeding the raw
+// rendering to the detector would leave the frame in as an offset and
+// shift the overlay by that much (measured +8, +8 px on a maximized
+// browser window, beta.6). A screen BitBlt of the client area is the
+// fallback when PrintWindow fails or returns a blank frame; it copies
+// screen pixels at the client origin, so it is already client-aligned.
 //
 // Overlay: a layered popup using a colour key for transparency. It is
 // always on top, click-through (WS_EX_TRANSPARENT), and no-activate, so
@@ -112,6 +118,29 @@ bool targetClientRectScreen(HWND hwnd, RectD& out) {
     return true;
 }
 
+namespace {
+
+// Creates a top-down 32bpp DIB section of the given size. On success
+// returns the bitmap (the caller's DC and SelectObject bookkeeping
+// stay with the caller); on failure cleans up and returns nullptr.
+HBITMAP makeCaptureBitmap(HDC winDC, int w, int h, void** bits) {
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    HBITMAP bmp = CreateDIBSection(winDC, &bmi, DIB_RGB_COLORS, bits, nullptr, 0);
+    if (!bmp || !*bits) {
+        if (bmp) DeleteObject(bmp);
+        return nullptr;
+    }
+    return bmp;
+}
+
+} // namespace
+
 bool captureWindowClient(HWND hwnd, Image& out, std::string& error) {
     if (!IsWindow(hwnd)) { error = "the picked window has closed"; return false; }
     if (IsIconic(hwnd)) { error = "the picked window is minimized"; return false; }
@@ -122,45 +151,72 @@ bool captureWindowClient(HWND hwnd, Image& out, std::string& error) {
 
     HDC winDC = GetDC(hwnd);
     if (!winDC) { error = "could not get a device context for the window"; return false; }
+
+    // Primary path: PrintWindow renders the whole window (frame
+    // included) anchored at the bitmap's origin, so render at full
+    // window size and crop the client region out of the rendering.
+    // The crop offset is measured per window (window rect vs client
+    // origin on screen), never assumed.
+    RECT wr{};
+    if (GetWindowRect(hwnd, &wr)) {
+        int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+        POINT origin{0, 0};
+        if (ww > 0 && wh > 0 && ClientToScreen(hwnd, &origin)) {
+            IntPoint off = clientOffsetInWindow(wr.left, wr.top, origin.x, origin.y);
+            HDC memDC = CreateCompatibleDC(winDC);
+            void* bits = nullptr;
+            HBITMAP bmp = makeCaptureBitmap(winDC, ww, wh, &bits);
+            if (bmp) {
+                HGDIOBJ old = SelectObject(memDC, bmp);
+                bool ok = PrintWindow(hwnd, memDC, PW_RENDERFULLCONTENT) != FALSE;
+                const uint32_t* px = static_cast<const uint32_t*>(bits);
+                Image cropped;
+                if (ok && !looksBlank(px, ww, wh))
+                    cropped = imageFromBgraRegion(px, ww, wh, off.x, off.y, w, h);
+                SelectObject(memDC, old);
+                DeleteObject(bmp);
+                if (cropped.width == w && cropped.height == h) {
+                    DeleteDC(memDC);
+                    ReleaseDC(hwnd, winDC);
+                    out = std::move(cropped);
+                    return true;
+                }
+            }
+            DeleteDC(memDC);
+        }
+    }
+
+    // Fallback: copy what is actually on screen over the client area
+    // (includes any window covering it — last resort only). The copy
+    // starts at the client area's screen origin, so the bitmap is
+    // already in client coordinates.
     HDC memDC = CreateCompatibleDC(winDC);
-    BITMAPINFO bmi{};
-    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = w;
-    bmi.bmiHeader.biHeight = -h; // top-down
-    bmi.bmiHeader.biPlanes = 1;
-    bmi.bmiHeader.biBitCount = 32;
-    bmi.bmiHeader.biCompression = BI_RGB;
     void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(winDC, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bmp || !bits) {
-        if (bmp) DeleteObject(bmp);
+    HBITMAP bmp = makeCaptureBitmap(winDC, w, h, &bits);
+    if (!bmp) {
         DeleteDC(memDC);
         ReleaseDC(hwnd, winDC);
         error = "could not allocate the capture bitmap";
         return false;
     }
     HGDIOBJ old = SelectObject(memDC, bmp);
-    bool ok = PrintWindow(hwnd, memDC, PW_RENDERFULLCONTENT) != FALSE;
+    POINT origin{0, 0};
+    ClientToScreen(hwnd, &origin);
+    HDC screen = GetDC(nullptr);
+    bool ok = BitBlt(memDC, 0, 0, w, h, screen, origin.x, origin.y, SRCCOPY) != FALSE;
+    ReleaseDC(nullptr, screen);
     const uint32_t* px = static_cast<const uint32_t*>(bits);
-    if (!ok || looksBlank(px, w, h)) {
-        // Fallback: copy what is actually on screen over the client
-        // area (includes any window covering it — last resort only).
-        POINT origin{0, 0};
-        ClientToScreen(hwnd, &origin);
-        HDC screen = GetDC(nullptr);
-        ok = BitBlt(memDC, 0, 0, w, h, screen, origin.x, origin.y, SRCCOPY) != FALSE;
-        ReleaseDC(nullptr, screen);
-    }
+    Image img;
+    if (ok) img = imageFromBgra(px, w, h);
     SelectObject(memDC, old);
+    DeleteObject(bmp);
     DeleteDC(memDC);
     ReleaseDC(hwnd, winDC);
     if (!ok) {
-        DeleteObject(bmp);
         error = "capturing the window failed";
         return false;
     }
-    out = imageFromBgra(px, w, h);
-    DeleteObject(bmp);
+    out = std::move(img);
     return true;
 }
 

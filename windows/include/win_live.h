@@ -27,12 +27,16 @@ std::vector<WindowChoice> listPickableWindows();
 // minimized, or has a zero-size client area.
 bool targetClientRectScreen(HWND hwnd, RectD& out);
 
-// Captures the window's client area into an Image. Uses PrintWindow
-// with PW_RENDERFULLCONTENT, which renders browser/GPU windows even
-// while occluded; when that fails or returns a blank frame, falls back
-// to copying the client area from the screen (which sees whatever is
-// on top). False with `error` set when the window is gone/minimized or
-// the capture fails.
+// Captures the window's client area into an Image, in client
+// coordinates. Uses PrintWindow with PW_RENDERFULLCONTENT, which
+// renders browser/GPU windows even while occluded; PrintWindow draws
+// the whole window (frame included), so the rendering is made at full
+// window size and the client area is cropped out of it — without the
+// crop, the frame offset stays in the image and the overlay lands that
+// far off the board. When PrintWindow fails or returns a blank frame,
+// falls back to copying the client area from the screen (which sees
+// whatever is on top). False with `error` set when the window is
+// gone/minimized or the capture fails.
 bool captureWindowClient(HWND hwnd, Image& out, std::string& error);
 
 // Transparent, always-on-top, click-through overlay that draws the

@@ -59,6 +59,33 @@ RectD cellRectScreen(const Detection& det, int row, int col, int imgW, int imgH,
 // code, so the unit tests pin the byte order exactly.
 Image imageFromBgra(const uint32_t* px, int w, int h);
 
+// Builds an Image from a sub-rectangle of a captured frame: the region
+// (x0, y0, w, h) of a srcW x srcH source. Same channel order as
+// imageFromBgra. The live capture renders the target window at full
+// window size (PrintWindow draws the whole window, frame included) and
+// uses this to crop the client area out of the rendering, so the
+// resulting Image is in client coordinates — the space the overlay
+// maps onto the window's client area. Returns an empty Image when the
+// region does not fit inside the source.
+Image imageFromBgraRegion(const uint32_t* px, int srcW, int srcH, int x0, int y0,
+                          int w, int h);
+
+// Offset of the client area's top-left corner within the window's full
+// rendering: the client origin in screen coordinates minus the window
+// rectangle's origin, both in physical pixels. For a normal window
+// this is (frame width, frame + title height); for a maximized window
+// it is the frame overhang on each axis (typically 8, 8). PrintWindow's
+// rendering is anchored at the window's top-left corner, so captured
+// content sits this far from its client coordinates until the client
+// region is cropped out — leaving it in shifts the overlay by exactly
+// this offset (the beta.6 "slightly off" overlay: +8, +8 on a
+// maximized browser window).
+struct IntPoint {
+    int x = 0, y = 0;
+};
+IntPoint clientOffsetInWindow(int winLeft, int winTop, int clientScreenX,
+                              int clientScreenY);
+
 // ---- Board change / settle tracking ----
 //
 // A string identifying the playable state of a detection: board size,
