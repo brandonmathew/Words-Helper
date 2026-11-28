@@ -146,6 +146,26 @@ double percentile(std::vector<double> v, double pct) {
     return v[lo] + (v[hi] - v[lo]) * (rank - (double)lo);
 }
 
+// Lattice line-quality statistic: the mean of the three weakest line
+// values. A plain low percentile (this used to be the 15th) silently
+// discards the weakest ~15% of a lattice's lines, which let a lattice
+// extend past the board over unsupported lines — extra rows/columns
+// whose lines sit on browser chrome or panel edges, or on nothing at
+// all — and still score like the true board (issue #33: a 17x17 fit
+// beat the true 15x15 by a single point while one of its lines had
+// literally zero gradient). Averaging the three weakest values keeps
+// tolerance for one genuinely weak line, while two unsupported lines
+// collapse the score, whatever the board size.
+double weakLineScore(const std::vector<double>& vals) {
+    if (vals.empty()) return 0.0;
+    std::vector<double> v = vals;
+    std::sort(v.begin(), v.end());
+    size_t k = std::min<size_t>(3, v.size());
+    double sum = 0;
+    for (size_t i = 0; i < k; ++i) sum += v[i];
+    return sum / (double)k;
+}
+
 double lineVal(const std::vector<double>& p, double x) {
     int lo = std::max(0, (int)std::round(x) - 3);
     int hi = std::min((int)p.size(), (int)std::round(x) + 4);
@@ -180,7 +200,7 @@ std::vector<Lattice> findLattices(const std::vector<double>& p, double pmin = 22
                 std::vector<double> vals;
                 vals.reserve(n + 1);
                 for (int k = 0; k <= n; ++k) vals.push_back(lineVal(p, a + pitch * k));
-                double score = percentile(vals, 15) * (n + 1);
+                double score = weakLineScore(vals) * (n + 1);
                 res.push_back({score, (double)a, pitch, n});
             }
         }
@@ -222,7 +242,7 @@ BoardFit findBoard(const Gradients& gr) {
             std::vector<double> cv, rv;
             for (int k = 0; k <= c.n; ++k) cv.push_back(lineVal(Pv2, c.first + c.pitch * k));
             for (int k = 0; k <= r.n; ++k) rv.push_back(lineVal(Ph2, r.first + r.pitch * k));
-            double vscore = percentile(cv, 15) + percentile(rv, 15);
+            double vscore = weakLineScore(cv) + weakLineScore(rv);
             if (!best.ok || vscore > best.score) {
                 best.ok = true; best.score = vscore; best.cols = c; best.rows = r;
             }
