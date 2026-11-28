@@ -52,19 +52,35 @@ RectD cellRectScreen(const Detection& det, int row, int col, int imgW, int imgH,
     return imageToScreen(cellRectImage(det, row, col), imgW, imgH, clientScreen);
 }
 
-Image imageFromBgra(const uint32_t* px, int w, int h) {
+Image imageFromBgraRegion(const uint32_t* px, int srcW, int srcH, int x0, int y0,
+                          int w, int h) {
     Image out;
-    if (!px || w <= 0 || h <= 0) return out;
+    if (!px || srcW <= 0 || srcH <= 0 || w <= 0 || h <= 0 || x0 < 0 || y0 < 0)
+        return out;
+    if (x0 + w > srcW || y0 + h > srcH) return out;
     out.width = w;
     out.height = h;
     out.rgb.resize(static_cast<size_t>(w) * h * 3);
-    for (int i = 0; i < w * h; ++i) {
-        uint32_t v = px[i]; // bytes [B, G, R, A] in memory order
-        out.rgb[3 * i] = static_cast<uint8_t>((v >> 16) & 0xFF);     // R
-        out.rgb[3 * i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);  // G
-        out.rgb[3 * i + 2] = static_cast<uint8_t>(v & 0xFF);         // B
+    for (int y = 0; y < h; ++y) {
+        const uint32_t* src = px + static_cast<size_t>(y0 + y) * srcW + x0;
+        for (int x = 0; x < w; ++x) {
+            uint32_t v = src[x]; // bytes [B, G, R, A] in memory order
+            size_t i = static_cast<size_t>(y) * w + x;
+            out.rgb[3 * i] = static_cast<uint8_t>((v >> 16) & 0xFF);     // R
+            out.rgb[3 * i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);  // G
+            out.rgb[3 * i + 2] = static_cast<uint8_t>(v & 0xFF);         // B
+        }
     }
     return out;
+}
+
+Image imageFromBgra(const uint32_t* px, int w, int h) {
+    return imageFromBgraRegion(px, w, h, 0, 0, w, h);
+}
+
+IntPoint clientOffsetInWindow(int winLeft, int winTop, int clientScreenX,
+                              int clientScreenY) {
+    return IntPoint{clientScreenX - winLeft, clientScreenY - winTop};
 }
 
 std::string boardSignature(const Detection& det) {
