@@ -26,6 +26,7 @@
 
 #include "app_flow.h"
 #include "checker.h"
+#include "embedded_dictionaries.h"
 #include "json.h"
 
 namespace {
@@ -65,7 +66,9 @@ int main(int argc, char** argv) {
                      "<wwf-dictionary>\n";
         return 2;
     }
-    std::filesystem::path dir = argv[1];
+    // Absolute, so the embedded-dictionary checks can chdir into an
+    // empty directory without losing the fixtures.
+    std::filesystem::path dir = std::filesystem::absolute(argv[1]);
 
     // The bundled per-game dictionaries themselves.
     DictionarySet dicts;
@@ -99,6 +102,60 @@ int main(int argc, char** argv) {
     // In ENABLE1 but rejected by both games.
     checkMembership(dicts.scrabble, "NWL2023", "ABO", false);
     checkMembership(dicts.wwf, "WWF", "ABO", false);
+
+    // The embedded dictionaries (issue #29): the app runs on the lists
+    // compiled into the executable, with NO dictionary files on disk.
+    // Run these checks from an empty working directory to prove no
+    // file is consulted, and pin the embedded data itself: exact word
+    // counts and membership, equality with the canonical list files,
+    // and a full fixture analysis solved from the embedded set.
+    {
+        std::filesystem::path emptyDir =
+            std::filesystem::temp_directory_path() / "wordshelper-nodicts";
+        std::filesystem::remove_all(emptyDir);
+        std::filesystem::create_directories(emptyDir);
+        std::filesystem::path prevCwd = std::filesystem::current_path();
+        std::filesystem::current_path(emptyDir);
+        check(std::filesystem::is_empty(emptyDir),
+              "embedded checks run in an empty directory (no dictionary files)");
+
+        DictionarySet embedded = loadEmbeddedDictionaries();
+        check(embedded.scrabble.size() == 196601,
+              "embedded Scrabble dictionary is NWL2023 (196601 words, got " +
+                  std::to_string(embedded.scrabble.size()) + ")");
+        check(embedded.wwf.size() == 173098,
+              "embedded WWF dictionary has 173098 words (got " +
+                  std::to_string(embedded.wwf.size()) + ")");
+        for (const char* w : {"QI", "ZA", "ZEN", "TEXTING"}) {
+            checkMembership(embedded.scrabble, "embedded NWL2023", w, true);
+            checkMembership(embedded.wwf, "embedded WWF", w, true);
+        }
+        // OTAKU is Scrabble-only: NWL has it, WWF rejects it (the
+        // beta.9 case the per-game selection exists for).
+        checkMembership(embedded.scrabble, "embedded NWL2023", "OTAKU", true);
+        checkMembership(embedded.wwf, "embedded WWF", "OTAKU", false);
+        checkMembership(embedded.scrabble, "embedded NWL2023", "ABO", false);
+        checkMembership(embedded.wwf, "embedded WWF", "ABO", false);
+        check(embedded.scrabble == dicts.scrabble && embedded.wwf == dicts.wwf,
+              "embedded dictionaries equal the canonical shared/dictionary lists");
+
+        // A fixture solved end to end from the embedded set alone.
+        Analysis a = analyzeFile((dir / "synth-wwf-11.png").string(), embedded);
+        check(a.detection.ok && a.dictionaryId == "wwf" && !a.dictionaryFallback,
+              "embedded set solves the WWF fixture with the WWF dictionary");
+        if (a.move) {
+            Problem p = problemFromDetection(a.detection, a.profile, embedded.wwf);
+            std::string verr;
+            check(verifyMove(p, *a.move, &verr),
+                  "embedded-set move verifies (" + a.move->word + " " +
+                      std::to_string(a.move->score) + ")");
+        } else {
+            check(false, "embedded set produced a move for the WWF fixture");
+        }
+
+        std::filesystem::current_path(prevCwd);
+        std::filesystem::remove_all(emptyDir);
+    }
 
     // Dictionary selection by detected game.
     {

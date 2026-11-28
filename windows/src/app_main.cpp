@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "app_flow.h"
+#include "embedded_dictionaries.h"
 #include "live.h"
 #include "updater.h"
 #include "version.h"
@@ -157,15 +158,6 @@ std::string narrowPath(const std::wstring& ws) {
     return out;
 }
 
-std::wstring exeDirectory() {
-    wchar_t buf[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return L".";
-    std::wstring path(buf, n);
-    size_t slash = path.find_last_of(L"\\/");
-    return slash == std::wstring::npos ? L"." : path.substr(0, slash);
-}
-
 void setStatus(HWND hwnd, const std::string& text) {
     SetWindowTextW(GetDlgItem(hwnd, IDC_STATUS), widen(text).c_str());
 }
@@ -192,29 +184,14 @@ void setReport(const std::string& text) {
     SetWindowTextW(g_report, widen(crlf).c_str());
 }
 
-// Loads both per-game dictionaries (words-scrabble.txt and
-// words-wwf.txt) from next to the executable. Each loads independently:
-// if one file is missing the other still works, and the analysis flags
-// the substitution when it has to use the other game's list.
+// Loads both per-game dictionaries from the data embedded in the
+// executable (see embedded_dictionaries.h): no dictionary files are
+// read from disk, so an update can never leave the app without its
+// word lists (issue #29).
 void ensureDictionaries() {
     if (g_dictTried) return;
     g_dictTried = true;
-    std::wstring dir = exeDirectory();
-    auto loadOne = [&](const wchar_t* fileName, std::vector<std::string>& out) {
-        const std::wstring candidates[] = {dir + L"\\" + fileName,
-                                           dir + L"\\dictionary\\" + fileName,
-                                           fileName};
-        std::string error;
-        for (const std::wstring& cand : candidates) {
-            std::vector<std::string> words;
-            if (wordshelper::loadDictionaryFile(narrowPath(cand), words, error)) {
-                out = std::move(words);
-                return;
-            }
-        }
-    };
-    loadOne(L"words-scrabble.txt", g_dictSet.scrabble);
-    loadOne(L"words-wwf.txt", g_dictSet.wwf);
+    g_dictSet = wordshelper::loadEmbeddedDictionaries();
     g_dictAnyLoaded = !g_dictSet.scrabble.empty() || !g_dictSet.wwf.empty();
 }
 
@@ -257,8 +234,7 @@ std::string buildReport() {
     std::ostringstream ss;
     ss << "File: " << g_fileName << "\n\n";
     if (!g_dictAnyLoaded) {
-        ss << "NOTE: neither dictionary file (words-scrabble.txt, "
-              "words-wwf.txt) was found next to WordsHelper.exe, so no "
+        ss << "NOTE: no dictionary is available in this build, so no "
               "move can be suggested. Detection results are still "
               "shown.\n\n";
     }
@@ -286,7 +262,7 @@ std::string buildReport() {
     if (g_dictAnyLoaded && !a.dictionaryName.empty()) {
         ss << "Dictionary: " << a.dictionaryName << ", " << a.dictionaryWords << " words\n";
         if (a.dictionaryFallback)
-            ss << "NOTE: the dictionary file for this game was not found, so the "
+            ss << "NOTE: this game's dictionary was unavailable, so the "
                   "other game's list was used.\n";
     }
     ss << "\nBoard (letters):\n";
@@ -739,8 +715,8 @@ void startLive(HWND hwnd) {
     }
     ensureDictionaries();
     if (!g_dictAnyLoaded) {
-        setStatus(hwnd, "Live solving needs words-scrabble.txt and words-wwf.txt "
-                        "next to WordsHelper.exe - neither dictionary was found.");
+        setStatus(hwnd, "Live solving is unavailable - no dictionary is "
+                        "available in this build.");
         return;
     }
     ++g_liveSession;

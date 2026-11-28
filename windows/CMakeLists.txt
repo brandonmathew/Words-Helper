@@ -24,6 +24,7 @@ add_library(words_helper_solver STATIC
   src/zip_extract.cpp
   src/detect.cpp
   src/app_flow.cpp
+  src/embedded_dictionaries.cpp
   src/live.cpp)
 target_include_directories(words_helper_solver PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -91,13 +92,8 @@ if(WIN32)
     # The app entry point is wWinMain; MinGW needs -municode to find it.
     target_link_options(WordsHelper PRIVATE -municode)
   endif()
-  # The app loads its per-game dictionaries (words-scrabble.txt and
-  # words-wwf.txt) from next to the executable.
-  add_custom_command(TARGET WordsHelper POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/nwl2023.txt
-      $<TARGET_FILE_DIR:WordsHelper>/words-scrabble.txt
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_CURRENT_SOURCE_DIR}/../shared/dictionary/wwf.txt
-      $<TARGET_FILE_DIR:WordsHelper>/words-wwf.txt)
+  # The app's per-game dictionaries are compiled into the executable
+  # (src/embedded_dictionaries.cpp; data generated from
+  # shared/dictionary/ by tools/gen_dictionaries.py), so there are no
+  # dictionary files to copy next to it (issue #29).
 endif()

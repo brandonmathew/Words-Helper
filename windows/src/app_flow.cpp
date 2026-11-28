@@ -70,16 +70,12 @@ const std::vector<std::string>& dictionaryForProfile(const DictionarySet& set,
     return profile.dictionaryId == "wwf" ? set.wwf : set.scrabble;
 }
 
-bool loadDictionaryFile(const std::string& path, std::vector<std::string>& words,
-                        std::string& error) {
-    std::ifstream in(path);
-    if (!in) {
-        error = "cannot open dictionary file: " + path;
-        return false;
-    }
+bool parseDictionaryText(const std::string& text, std::vector<std::string>& words,
+                         std::string& error) {
     std::set<std::string> seen;
+    std::istringstream stream(text);
     std::string line;
-    while (std::getline(in, line)) {
+    while (std::getline(stream, line)) {
         // Trim surrounding whitespace (including a CR from CRLF files),
         // then keep the line only if it is purely letters.
         size_t b = line.find_first_not_of(" \t\r\n\f\v");
@@ -95,10 +91,26 @@ bool loadDictionaryFile(const std::string& path, std::vector<std::string>& words
         if (ok && w.size() >= 2) seen.insert(w);
     }
     if (seen.empty()) {
-        error = "dictionary file has no usable words: " + path;
+        error = "dictionary text has no usable words";
         return false;
     }
     words.assign(seen.begin(), seen.end());
+    return true;
+}
+
+bool loadDictionaryFile(const std::string& path, std::vector<std::string>& words,
+                        std::string& error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        error = "cannot open dictionary file: " + path;
+        return false;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    if (!parseDictionaryText(ss.str(), words, error)) {
+        error = "dictionary file has no usable words: " + path;
+        return false;
+    }
     return true;
 }
 
