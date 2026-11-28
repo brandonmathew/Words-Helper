@@ -16,6 +16,7 @@ namespace {
 GameProfile wwfProfile() {
     GameProfile p;
     p.name = "Words With Friends";
+    p.dictionaryId = "wwf";
     p.letterValues = {{'A', 1}, {'B', 4}, {'C', 4}, {'D', 2}, {'E', 1}, {'F', 4},
                       {'G', 3}, {'H', 3}, {'I', 1}, {'J', 10}, {'K', 5}, {'L', 2},
                       {'M', 4}, {'N', 2}, {'O', 1}, {'P', 4}, {'Q', 10}, {'R', 1},
@@ -29,6 +30,7 @@ GameProfile wwfProfile() {
 GameProfile scrabbleProfile() {
     GameProfile p;
     p.name = "Scrabble";
+    p.dictionaryId = "scrabble";
     p.letterValues = {{'A', 1}, {'B', 3}, {'C', 3}, {'D', 2}, {'E', 1}, {'F', 4},
                       {'G', 2}, {'H', 4}, {'I', 1}, {'J', 8}, {'K', 5}, {'L', 1},
                       {'M', 3}, {'N', 1}, {'O', 1}, {'P', 3}, {'Q', 10}, {'R', 1},
@@ -48,10 +50,24 @@ GameProfile profileForDetection(const Detection& det) {
         if (det.fingerprintName.find("Scrabble") != std::string::npos)
             return scrabbleProfile();
     }
-    // No layout match: fall back by size. 15x15 is the standard Scrabble
-    // board; the 11x11 Words With Friends board is the other common case.
-    if (det.size == 15) return scrabbleProfile();
-    return wwfProfile();
+    // No layout match: fall back by size, flagged as assumed. 15x15 is
+    // the standard Scrabble board; the 11x11 board is Words With
+    // Friends. Any other size is an unknown game: fall back to
+    // Scrabble, the general default.
+    GameProfile p = scrabbleProfile();
+    if (det.size == 11) p = wwfProfile();
+    p.assumed = true;
+    return p;
+}
+
+std::string dictionaryDisplayName(const std::string& dictionaryId) {
+    if (dictionaryId == "wwf") return "Words With Friends (community list)";
+    return "Scrabble (NASPA NWL2023)";
+}
+
+const std::vector<std::string>& dictionaryForProfile(const DictionarySet& set,
+                                                     const GameProfile& profile) {
+    return profile.dictionaryId == "wwf" ? set.wwf : set.scrabble;
 }
 
 bool loadDictionaryFile(const std::string& path, std::vector<std::string>& words,
@@ -102,9 +118,8 @@ Problem problemFromDetection(const Detection& det, const GameProfile& profile,
     return p;
 }
 
-Analysis analyzeImage(const Image& img, const std::vector<std::string>& dictionary) {
+Analysis analyzeImage(const Image& img, const DictionarySet& dicts) {
     Analysis a;
-    a.dictionaryWords = static_cast<int>(dictionary.size());
     a.detection = detectBoard(img);
     if (!a.detection.ok) {
         a.status = AnalysisStatus::NoBoard;
@@ -115,7 +130,23 @@ Analysis analyzeImage(const Image& img, const std::vector<std::string>& dictiona
     a.profile = profileForDetection(d);
     for (char ch : d.rackDisplay)
         if (ch == '?') ++a.rackUnreadable;
-    if (dictionary.empty()) {
+    // Pick the word list for the detected game. If that list is
+    // missing but the other game's is loaded, use it and flag the
+    // substitution so the UI can state it honestly.
+    const std::vector<std::string>* dictionary = &dictionaryForProfile(dicts, a.profile);
+    a.dictionaryId = a.profile.dictionaryId;
+    if (dictionary->empty()) {
+        const std::vector<std::string>& other =
+            a.profile.dictionaryId == "wwf" ? dicts.scrabble : dicts.wwf;
+        if (!other.empty()) {
+            dictionary = &other;
+            a.dictionaryId = a.profile.dictionaryId == "wwf" ? "scrabble" : "wwf";
+            a.dictionaryFallback = true;
+        }
+    }
+    a.dictionaryName = dictionaryDisplayName(a.dictionaryId);
+    a.dictionaryWords = static_cast<int>(dictionary->size());
+    if (dictionary->empty()) {
         a.status = AnalysisStatus::NoDictionary;
         a.message = "Board detected, but no dictionary is loaded, so no move can be suggested.";
         return a;
@@ -125,7 +156,7 @@ Analysis analyzeImage(const Image& img, const std::vector<std::string>& dictiona
         a.message = "Board detected, but none of the rack tiles could be read, so no move can be suggested.";
         return a;
     }
-    Problem p = problemFromDetection(d, a.profile, dictionary);
+    Problem p = problemFromDetection(d, a.profile, *dictionary);
     a.move = findBestMove(p);
     if (!a.move) {
         a.status = AnalysisStatus::NoMove;
@@ -139,7 +170,7 @@ Analysis analyzeImage(const Image& img, const std::vector<std::string>& dictiona
     return a;
 }
 
-Analysis analyzeFile(const std::string& imagePath, const std::string& dictionaryPath) {
+Analysis analyzeFile(const std::string& imagePath, const DictionarySet& dicts) {
     Image img;
     if (!loadImage(imagePath, img)) {
         Analysis a;
@@ -147,12 +178,7 @@ Analysis analyzeFile(const std::string& imagePath, const std::string& dictionary
         a.message = "That file could not be loaded as an image.";
         return a;
     }
-    std::vector<std::string> dictionary;
-    if (!dictionaryPath.empty()) {
-        std::string error;
-        if (!loadDictionaryFile(dictionaryPath, dictionary, error)) dictionary.clear();
-    }
-    return analyzeImage(img, dictionary);
+    return analyzeImage(img, dicts);
 }
 
 } // namespace wordshelper

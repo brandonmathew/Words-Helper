@@ -88,9 +88,9 @@ HBITMAP g_bitmap = nullptr;    // display copy of g_image
 std::string g_fileName;        // display name of the loaded file
 std::unique_ptr<Analysis> g_analysis;
 
-std::vector<std::string> g_dictionary;
+wordshelper::DictionarySet g_dictSet;
 bool g_dictTried = false;
-bool g_dictLoaded = false;
+bool g_dictAnyLoaded = false;
 
 std::thread g_worker;
 std::atomic<bool> g_analyzing{false};
@@ -192,21 +192,30 @@ void setReport(const std::string& text) {
     SetWindowTextW(g_report, widen(crlf).c_str());
 }
 
-void ensureDictionary() {
+// Loads both per-game dictionaries (words-scrabble.txt and
+// words-wwf.txt) from next to the executable. Each loads independently:
+// if one file is missing the other still works, and the analysis flags
+// the substitution when it has to use the other game's list.
+void ensureDictionaries() {
     if (g_dictTried) return;
     g_dictTried = true;
     std::wstring dir = exeDirectory();
-    const std::wstring candidates[] = {dir + L"\\words.txt", dir + L"\\dictionary\\words.txt",
-                                       L"words.txt"};
-    std::string error;
-    for (const std::wstring& cand : candidates) {
-        std::vector<std::string> words;
-        if (wordshelper::loadDictionaryFile(narrowPath(cand), words, error)) {
-            g_dictionary = std::move(words);
-            g_dictLoaded = true;
-            return;
+    auto loadOne = [&](const wchar_t* fileName, std::vector<std::string>& out) {
+        const std::wstring candidates[] = {dir + L"\\" + fileName,
+                                           dir + L"\\dictionary\\" + fileName,
+                                           fileName};
+        std::string error;
+        for (const std::wstring& cand : candidates) {
+            std::vector<std::string> words;
+            if (wordshelper::loadDictionaryFile(narrowPath(cand), words, error)) {
+                out = std::move(words);
+                return;
+            }
         }
-    }
+    };
+    loadOne(L"words-scrabble.txt", g_dictSet.scrabble);
+    loadOne(L"words-wwf.txt", g_dictSet.wwf);
+    g_dictAnyLoaded = !g_dictSet.scrabble.empty() || !g_dictSet.wwf.empty();
 }
 
 HBITMAP bitmapFromImage(const Image& img) {
@@ -247,10 +256,11 @@ const char* bonusToken(wordshelper::Bonus b) {
 std::string buildReport() {
     std::ostringstream ss;
     ss << "File: " << g_fileName << "\n\n";
-    if (!g_dictLoaded) {
-        ss << "NOTE: the dictionary file words.txt was not found next to "
-              "WordsHelper.exe, so no move can be suggested. Detection "
-              "results are still shown.\n\n";
+    if (!g_dictAnyLoaded) {
+        ss << "NOTE: neither dictionary file (words-scrabble.txt, "
+              "words-wwf.txt) was found next to WordsHelper.exe, so no "
+              "move can be suggested. Detection results are still "
+              "shown.\n\n";
     }
     if (!g_analysis) {
         ss << "Analyzing...\n";
@@ -270,7 +280,15 @@ std::string buildReport() {
     if (d.startRow >= 0)
         ss << "Start cell: row " << (d.startRow + 1) << ", column " << (d.startCol + 1) << "\n";
     ss << "Scoring profile: " << a.profile.name << " (bingo +" << a.profile.bingoBonus << ")\n";
-    if (g_dictLoaded) ss << "Dictionary: ENABLE1, " << a.dictionaryWords << " words\n";
+    if (a.profile.assumed)
+        ss << "NOTE: no known layout matched, so the game was assumed from the board; "
+              "the dictionary follows that assumption.\n";
+    if (g_dictAnyLoaded && !a.dictionaryName.empty()) {
+        ss << "Dictionary: " << a.dictionaryName << ", " << a.dictionaryWords << " words\n";
+        if (a.dictionaryFallback)
+            ss << "NOTE: the dictionary file for this game was not found, so the "
+                  "other game's list was used.\n";
+    }
     ss << "\nBoard (letters):\n";
     for (int r = 0; r < d.size; ++r) {
         ss << "  ";
@@ -649,7 +667,7 @@ void refreshOverlay() {
 // Runs on the live worker thread: capture one frame, detect, and — when
 // the tracker sees a new settled board — solve it at natural pace.
 void liveIteration(HWND mainHwnd, unsigned session, HWND target,
-                   std::vector<std::string> dictionary) {
+                   wordshelper::DictionarySet dicts) {
     auto frame = std::make_unique<LiveFrame>();
     frame->session = session;
     Image img;
@@ -669,7 +687,7 @@ void liveIteration(HWND mainHwnd, unsigned session, HWND target,
     frame->detection = det;
     if (session == g_liveSession.load() && det.ok &&
         g_tracker.observe(wordshelper::boardSignature(det))) {
-        Analysis a = wordshelper::analyzeImage(img, dictionary);
+        Analysis a = wordshelper::analyzeImage(img, dicts);
         frame->analysis = std::make_unique<Analysis>(std::move(a));
         frame->solved = true;
         if (session == g_liveSession.load()) g_tracker.markHandled();
@@ -686,9 +704,8 @@ void dispatchLiveIteration(HWND hwnd) {
     unsigned session = g_liveSession.load();
     g_liveBusySession = session;
     HWND target = g_liveTarget;
-    ensureDictionary();
-    std::vector<std::string> dictCopy = g_dictLoaded ? g_dictionary
-                                                     : std::vector<std::string>();
+    ensureDictionaries();
+    wordshelper::DictionarySet dictCopy = g_dictSet;
     g_liveWorker = std::thread(liveIteration, hwnd, session, target, std::move(dictCopy));
 }
 
@@ -720,10 +737,10 @@ void startLive(HWND hwnd) {
         g_liveTargetTitle = title;
         refreshLiveLabel(hwnd);
     }
-    ensureDictionary();
-    if (!g_dictLoaded) {
-        setStatus(hwnd, "Live solving needs words.txt next to WordsHelper.exe - "
-                        "the dictionary was not found.");
+    ensureDictionaries();
+    if (!g_dictAnyLoaded) {
+        setStatus(hwnd, "Live solving needs words-scrabble.txt and words-wwf.txt "
+                        "next to WordsHelper.exe - neither dictionary was found.");
         return;
     }
     ++g_liveSession;
@@ -760,7 +777,7 @@ void trackOverlay(HWND hwnd) {
 // ---- screenshot loading / analysis ----
 
 void startAnalysis(HWND hwnd) {
-    ensureDictionary();
+    ensureDictionaries();
     g_analysis.reset();
     setReport(buildReport());
     InvalidateRect(g_imageView, nullptr, TRUE);
@@ -769,7 +786,7 @@ void startAnalysis(HWND hwnd) {
     if (g_worker.joinable()) g_worker.join();
     g_analyzing = true;
     Image imgCopy = g_image;
-    std::vector<std::string> dictCopy = g_dictLoaded ? g_dictionary : std::vector<std::string>();
+    wordshelper::DictionarySet dictCopy = g_dictSet;
     HWND target = hwnd;
     g_worker = std::thread([target, imgCopy, dictCopy]() mutable {
         Analysis* result = new Analysis(wordshelper::analyzeImage(imgCopy, dictCopy));
@@ -943,7 +960,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     g_liveHasMove = true;
                     g_liveMoveSig = wordshelper::boardSignature(a.detection);
                     setStatus(hwnd, "Live: best move " + a.move->word + " - " +
-                                    std::to_string(a.move->score) + " pts.");
+                                    std::to_string(a.move->score) + " pts (" +
+                                    a.dictionaryName + ").");
                 } else {
                     g_liveHasMove = false;
                     g_liveMoveSig.clear();
