@@ -443,51 +443,41 @@ LetterRead readLetter(const Crop& crop) {
         int idx = t.letter - 'A';
         if (s > scores[idx]) scores[idx] = s;
     }
-    int bi = 0;
-    for (int i = 1; i < 26; ++i) if (scores[i] > scores[bi]) bi = i;
-    char letter = (char)('A' + bi);
-    // Letterform arbitration for the confusable set {O, P, Q, R}, decided
-    // by structural features of the glyph itself, because small or
-    // anti-aliased glyphs blur the template scores together:
-    //   - left-stem coverage: P and R carry a straight stem down the left
-    //     edge, so nearly every glyph row has ink in the left band; the
-    //     curved bowls of O and Q touch the band far less.
-    //   - leg-strip ink (bottom rows, right of centre): R's leg lands
-    //     there; P's lower right is empty.
-    //   - height/width: Q's tail drops below its bowl, making the glyph
-    //     measurably taller for its width than O.
-    if (letter == 'O' || letter == 'P' || letter == 'Q' || letter == 'R') {
-        // Arbitration only chooses among set members whose template
-        // scores are close to the winner's: a clear template win (an
-        // exact-font glyph) is trusted as-is.
-        auto close = [&](char ch) { return scores[ch - 'A'] >= scores[bi] - 0.06; };
-        const Component& g = *best;
-        int bw = g.width(), bh = g.height();
-        int bandW = std::max(1, (int)std::lround(bw * 0.18));
-        int stemRows = 0;
-        for (int y = g.y0; y <= g.y1; ++y) {
-            bool any = false;
-            for (int x = g.x0; x < g.x0 + bandW && !any; ++x) any = g.mask.at(x, y);
-            stemRows += any ? 1 : 0;
-        }
-        double stem = bh ? (double)stemRows / (double)bh : 0.0;
-        int ly = g.y0 + (int)(bh * 0.78), lx = g.x0 + (int)(bw * 0.45);
-        long legInk = 0, legArea = 0;
-        for (int y = ly; y <= g.y1; ++y)
-            for (int x = lx; x <= g.x1; ++x) { legArea++; if (g.mask.at(x, y)) legInk++; }
-        double leg = legArea ? (double)legInk / (double)legArea : 0.0;
-        double hw = bw ? (double)bh / (double)bw : 1.0;
-        char decided;
-        if (stem >= 0.90) decided = leg < 0.15 ? 'P' : 'R';
-        else decided = (hw >= 1.24 && stem <= 0.85) ? 'Q' : 'O';
-        if (decided != letter && close(decided)) {
-            letter = decided;
-            bi = letter - 'A';
-        }
+    // Structural features of the glyph, measured on its own bounding
+    // box. The arbitration in arbitrateLetter decides the confusable
+    // pairs from these, because small or anti-aliased glyphs - and tile
+    // fonts outside the template set - blur the template scores
+    // together.
+    const Component& g = *best;
+    int bw = g.width(), bh = g.height();
+    int bandW = std::max(1, (int)std::lround(bw * 0.18));
+    int stemRows = 0;
+    for (int y = g.y0; y <= g.y1; ++y) {
+        bool any = false;
+        for (int x = g.x0; x < g.x0 + bandW && !any; ++x) any = g.mask.at(x, y);
+        stemRows += any ? 1 : 0;
     }
+    double stem = bh ? (double)stemRows / (double)bh : 0.0;
+    int ly = g.y0 + (int)(bh * 0.78), lx = g.x0 + (int)(bw * 0.45);
+    long legInk = 0, legArea = 0;
+    for (int y = ly; y <= g.y1; ++y)
+        for (int x = lx; x <= g.x1; ++x) { legArea++; if (g.mask.at(x, y)) legInk++; }
+    double leg = legArea ? (double)legInk / (double)legArea : 0.0;
+    double hw = bw ? (double)bh / (double)bw : 1.0;
+    int ry0 = g.y0 + (int)(bh * 0.35), ry1 = g.y0 + (int)(bh * 0.65);
+    int bandX = g.x1 - bandW + 1;
+    int midRows = 0, midHit = 0;
+    for (int y = ry0; y <= ry1; ++y) {
+        ++midRows;
+        bool any = false;
+        for (int x = bandX; x <= g.x1 && !any; ++x) any = g.mask.at(x, y);
+        midHit += any ? 1 : 0;
+    }
+    double rightMid = midRows ? (double)midHit / (double)midRows : 0.0;
+    char letter = arbitrateLetter(scores, stem, leg, hw, rightMid);
     out.ok = true;
     out.letter = letter;
-    out.score = (float)scores[bi];
+    out.score = (float)scores[letter - 'A'];
     return out;
 }
 
@@ -697,6 +687,60 @@ std::vector<std::pair<Crop, float>> rackTiles(const FImage& img, const std::vect
 }
 
 } // namespace
+
+// ---------------- letter arbitration ----------------
+
+// Decides the final letter from the template scores plus the glyph's
+// structural features. Template matching alone confuses letter pairs
+// whose shapes converge in a tile font outside the template set
+// (issue #25: a PlayScrabble S matched the B templates better than its
+// own, and its C matched O better than C). The structural features
+// below separate those pairs on every glyph measured - all template
+// glyphs and every tile of the real frames - with a wide margin, and
+// each rule only fires when the pair's template scores are close, so
+// a clear template win is trusted as-is.
+char arbitrateLetter(const double scores[26], double stem, double leg,
+                     double hw, double rightMid) {
+    int bi = 0;
+    for (int i = 1; i < 26; ++i) if (scores[i] > scores[bi]) bi = i;
+    char letter = (char)('A' + bi);
+    auto within = [&](char ch, double win) { return scores[ch - 'A'] >= scores[bi] - win; };
+    // {S, B}: B carries a straight stem down the whole left edge, so
+    // every glyph row has ink in the left band (coverage 1.00 for every
+    // template B and every measured real B); S is two curves and never
+    // reaches that (0.59-0.80 measured). The stem decides.
+    if ((letter == 'S' || letter == 'B') && within(letter == 'S' ? 'B' : 'S', 0.12)) {
+        letter = stem >= 0.90 ? 'B' : 'S';
+    }
+    // {C, O}: O is a closed ring, so its middle rows always carry ink
+    // in the right band (1.00 for every template O and every measured
+    // real O); C is open on the right (0.00 for every template C, 0.43
+    // for the measured real C whose template scores favoured O). An
+    // in-between value is ambiguous (a G, say) and keeps the winner.
+    if ((letter == 'C' || letter == 'O') && within(letter == 'C' ? 'O' : 'C', 0.12)) {
+        if (rightMid <= 0.55) letter = 'C';
+        else if (rightMid >= 0.85) letter = 'O';
+    }
+    // {O, P, Q, R}: decided by structural features of the glyph itself:
+    //   - left-stem coverage: P and R carry a straight stem down the
+    //     left edge, so nearly every glyph row has ink in the left band;
+    //     the curved bowls of O and Q touch the band far less.
+    //   - leg-strip ink (bottom rows, right of centre): R's leg lands
+    //     there; P's lower right is empty.
+    //   - height/width: Q's tail drops below its bowl, making the glyph
+    //     measurably taller for its width than O.
+    // Arbitration only chooses among set members whose template scores
+    // are close to the winner's: a clear template win (an exact-font
+    // glyph) is trusted as-is.
+    if (letter == 'O' || letter == 'P' || letter == 'Q' || letter == 'R') {
+        auto close = [&](char ch) { return scores[ch - 'A'] >= scores[bi] - 0.06; };
+        char decided;
+        if (stem >= 0.90) decided = leg < 0.15 ? 'P' : 'R';
+        else decided = (hw >= 1.24 && stem <= 0.85) ? 'Q' : 'O';
+        if (decided != letter && close(decided)) letter = decided;
+    }
+    return letter;
+}
 
 // ---------------- main entry ----------------
 
