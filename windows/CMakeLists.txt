@@ -1,0 +1,49 @@
+cmake_minimum_required(VERSION 3.16)
+project(WordsHelperWindows CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT DEFINED WORDS_HELPER_VERSION)
+  set(WORDS_HELPER_VERSION "1.0.0-beta.1")
+endif()
+
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/include/version.h.in
+  ${CMAKE_CURRENT_BINARY_DIR}/generated/version.h
+  @ONLY)
+
+# Solver core + shared utilities. Builds on any platform so the tests can
+# run in CI and locally without Windows.
+add_library(words_helper_solver STATIC
+  src/solver.cpp
+  src/json.cpp
+  src/sha256.cpp
+  src/updater.cpp
+  src/zip_extract.cpp)
+target_include_directories(words_helper_solver PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_BINARY_DIR}/generated)
+if(WIN32)
+  target_link_libraries(words_helper_solver PUBLIC winhttp)
+endif()
+
+# Tests (CTest).
+enable_testing()
+add_executable(solver_tests
+  tests/solver_tests.cpp
+  tests/checker.cpp)
+target_link_libraries(solver_tests PRIVATE words_helper_solver)
+add_test(NAME solver_tests COMMAND solver_tests)
+
+# Update helper. Portable console executable; the process-wait and
+# relaunch steps are Win32-only inside the source.
+add_executable(WordsHelperUpdater src/updater_main.cpp)
+target_link_libraries(WordsHelperUpdater PRIVATE words_helper_solver)
+
+# Main GUI application (Windows only).
+if(WIN32)
+  add_executable(WordsHelper WIN32 src/app_main.cpp)
+  target_link_libraries(WordsHelper PRIVATE words_helper_solver)
+endif()

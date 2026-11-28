@@ -142,7 +142,7 @@
   },
   {
    "id": "synthetic-3-bingo-15x15",
-   "description": "Same setup as synthetic-2 but 15x15 and bingo 50: 8*2+50=66, start [7,0] by the same tie-breaks. Proves size and bingo are parameters, not constants.",
+   "description": "Same setup as synthetic-2 but 15x15 and bingo 50: 8*2+50=66. Leftmost RETAINS placement covering start [7,7] starts at col 1 (col 0 would not cover the start cell). Proves size and bingo are parameters, not constants.",
    "size": 15,
    "bonuses": [
     {
@@ -217,11 +217,11 @@
     "direction": "across",
     "start": [
      7,
-     0
+     1
     ],
     "end": [
      7,
-     6
+     7
     ]
    }
   },
