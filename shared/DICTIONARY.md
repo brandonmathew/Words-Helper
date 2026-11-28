@@ -6,21 +6,27 @@ of word lists exist in this repo:
 1. **Tiny hand-built test lists** inside `vectors.json`. These exist
    only to test the solver cores against hand-verifiable expectations.
 2. **The two per-game lists the app actually uses**, both stored in
-   `shared/dictionary/` and shipped in the release zip next to the
-   executables. The app detects which game a board belongs to (the
-   profile logic in the Windows app flow) and loads the matching
+   `shared/dictionary/` as the canonical sources. They are compiled
+   into `WordsHelper.exe` itself (generated data:
+   `windows/include/embedded_dictionary_data.h`, produced by
+   `windows/tools/gen_dictionaries.py`), so the app needs no
+   dictionary files on disk and every update automatically carries
+   the lists. (Up to beta.9 they shipped as loose files in the
+   release zip, but the auto-updater silently failed to deliver
+   them — issue #29.) The app detects which game a board belongs to
+   (the profile logic in the Windows app flow) and uses the matching
    list, and the result panel always names the dictionary that
    produced a suggestion, with its word count:
-   - **Scrabble → `nwl2023.txt`** (shipped as `words-scrabble.txt`):
-     the NASPA Word List 2023, 196,601 words. PlayScrabble's official
-     help names the NASPA Word List for English US validation;
-     NWL2023 is the current edition of that list. Provenance and
-     licensing: `shared/dictionary/NWL2023-NOTICE.md`.
-   - **Words With Friends → `wwf.txt`** (shipped as `words-wwf.txt`):
-     the game's own lexicon as extracted from the app (Words With
-     Friends 5.90), 173,098 words. Zynga does not publish its list,
-     and the extraction may lag the game's current dictionary.
-     Provenance and honest limits: `shared/dictionary/WWF-NOTICE.md`.
+   - **Scrabble → `nwl2023.txt`**: the NASPA Word List 2023,
+     196,601 words. PlayScrabble's official help names the NASPA
+     Word List for English US validation; NWL2023 is the current
+     edition of that list. Provenance and licensing:
+     `shared/dictionary/NWL2023-NOTICE.md`.
+   - **Words With Friends → `wwf.txt`**: the game's own lexicon as
+     extracted from the app (Words With Friends 5.90), 173,098
+     words. Zynga does not publish its list, and the extraction may
+     lag the game's current dictionary. Provenance and honest
+     limits: `shared/dictionary/WWF-NOTICE.md`.
    - If the game cannot be identified (no known layout matched), the
      app falls back to the Scrabble list and the result panel says
      the game was assumed.

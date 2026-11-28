@@ -1,7 +1,8 @@
 # NWL2023 — provenance and licensing
 
 `nwl2023.txt` in this directory is the word list the app uses for the
-Scrabble profile, shipped in the release zip as `words-scrabble.txt`.
+Scrabble profile, compiled into `WordsHelper.exe` (generated data:
+`windows/include/embedded_dictionary_data.h`).
 
 ## What it is
 
