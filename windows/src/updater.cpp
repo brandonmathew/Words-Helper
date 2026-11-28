@@ -11,6 +11,7 @@
 #include <sstream>
 
 #ifdef _WIN32
+#define NOMINMAX
 #include <windows.h>
 #include <winhttp.h>
 #pragma comment(lib, "winhttp.lib")

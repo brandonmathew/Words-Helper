@@ -4,6 +4,7 @@
 // later stage), and a Check for updates button wired to the updater.
 #ifdef _WIN32
 
+#define NOMINMAX
 #include <windows.h>
 
 #include <string>
