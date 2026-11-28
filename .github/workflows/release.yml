@@ -109,7 +109,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release -DWORDS_HELPER_VERSION=${{ needs.vars.outputs.version }}
+        # The version must travel via an environment variable inside a
+        # quoted argument: as a bare -D...=1.0.0-beta.5 token,
+        # PowerShell's argument parsing truncates the value at the
+        # first dot and CMake silently receives version "1" (this
+        # shipped in every Windows build up to beta.5's first publish).
+        env:
+          WH_RELEASE_VERSION: ${{ needs.vars.outputs.version }}
+        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release "-DWORDS_HELPER_VERSION=$env:WH_RELEASE_VERSION"
+      - name: Verify compiled-in version
+        shell: pwsh
+        run: |
+          $want = '"#define WORDS_HELPER_VERSION "' + $env:WH_RELEASE_VERSION + '"'
+          $got = Get-Content windows/build/generated/version.h |
+                 Where-Object { $_ -like '#define WORDS_HELPER_VERSION*' }
+          if ($got -ne $want) {
+            Write-Error "generated version.h has [$got], expected [$want]"
+            exit 1
+          }
+          Write-Host "version.h OK: $got"
+        env:
+          WH_RELEASE_VERSION: ${{ needs.vars.outputs.version }}
       - name: Build
         run: cmake --build windows/build --config Release -j 2
       - name: Test
