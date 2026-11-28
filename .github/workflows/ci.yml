@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, beta]
+
+permissions:
+  contents: read
+
+jobs:
+  shared:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shared vectors
+        run: |
+          python3 - <<'PY'
+          import json
+          d = json.load(open("shared/vectors.json"))
+          assert d["specVersion"] == 1
+          assert len(d["vectors"]) >= 9
+          for v in d["vectors"]:
+              assert len(v["board"]) == v["size"], v["id"]
+              assert all(len(r) == v["size"] for r in v["board"]), v["id"]
+          print("shared vectors OK:", len(d["vectors"]))
+          PY
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S windows -B windows/build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build windows/build --config Release -j 2
+      - name: Test
+        run: ctest --test-dir windows/build -C Release --output-on-failure
