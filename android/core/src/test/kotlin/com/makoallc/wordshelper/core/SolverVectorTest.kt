@@ -87,7 +87,7 @@ class SolverVectorTest {
     @Test
     fun allSharedVectors() {
         val vectors = loadVectors()
-        assertEquals("expected 9 shared vectors", 9, vectors.size)
+        assertEquals("expected 10 shared vectors", 10, vectors.size)
         val lines = ArrayList<String>()
         for (v in vectors) {
             val id = v["id"] as String

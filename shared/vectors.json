@@ -1290,6 +1290,439 @@
    ],
    "expected": null,
    "assertLegalityAndAgreement": true
+  },
+  {
+   "id": "real-playscrabble-legit-15x15",
+   "description": "Real position from a PlayScrabble game (2026-11-28): LEGIT across row 7 cols 4-8, rack AEOTXNS. The app suggested TAXES across (8,3)-(8,7), which is illegal here: E under G forms the cross GE. TAXES is in this dictionary as the trap; the solver must reject it and return the verified best move. (The app's suggestion came from reading the G tile as O; on that misread board TAXES is legal.)",
+   "size": 15,
+   "bonuses": [
+    {
+     "row": 0,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 7,
+     "type": "TW"
+    },
+    {
+     "row": 0,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 7,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 7,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 0,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 7,
+     "type": "TW"
+    },
+    {
+     "row": 14,
+     "col": 14,
+     "type": "TW"
+    },
+    {
+     "row": 1,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 2,
+     "type": "DW"
+    },
+    {
+     "row": 3,
+     "col": 3,
+     "type": "DW"
+    },
+    {
+     "row": 4,
+     "col": 4,
+     "type": "DW"
+    },
+    {
+     "row": 7,
+     "col": 7,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 10,
+     "type": "DW"
+    },
+    {
+     "row": 11,
+     "col": 11,
+     "type": "DW"
+    },
+    {
+     "row": 12,
+     "col": 12,
+     "type": "DW"
+    },
+    {
+     "row": 13,
+     "col": 13,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 13,
+     "type": "DW"
+    },
+    {
+     "row": 2,
+     "col": 12,
+     "type": "DW"
+    },
+    {
+     "row": 3,
+     "col": 11,
+     "type": "DW"
+    },
+    {
+     "row": 4,
+     "col": 10,
+     "type": "DW"
+    },
+    {
+     "row": 10,
+     "col": 4,
+     "type": "DW"
+    },
+    {
+     "row": 11,
+     "col": 3,
+     "type": "DW"
+    },
+    {
+     "row": 12,
+     "col": 2,
+     "type": "DW"
+    },
+    {
+     "row": 13,
+     "col": 1,
+     "type": "DW"
+    },
+    {
+     "row": 1,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 1,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 1,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 5,
+     "col": 13,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 1,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 9,
+     "col": 13,
+     "type": "TL"
+    },
+    {
+     "row": 13,
+     "col": 5,
+     "type": "TL"
+    },
+    {
+     "row": 13,
+     "col": 9,
+     "type": "TL"
+    },
+    {
+     "row": 0,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 0,
+     "col": 11,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 2,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 0,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 7,
+     "type": "DL"
+    },
+    {
+     "row": 3,
+     "col": 14,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 6,
+     "col": 12,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 7,
+     "col": 11,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 2,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 8,
+     "col": 12,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 0,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 7,
+     "type": "DL"
+    },
+    {
+     "row": 11,
+     "col": 14,
+     "type": "DL"
+    },
+    {
+     "row": 12,
+     "col": 6,
+     "type": "DL"
+    },
+    {
+     "row": 12,
+     "col": 8,
+     "type": "DL"
+    },
+    {
+     "row": 14,
+     "col": 3,
+     "type": "DL"
+    },
+    {
+     "row": 14,
+     "col": 11,
+     "type": "DL"
+    }
+   ],
+   "start": [
+    7,
+    7
+   ],
+   "letterValues": {
+    "A": 1,
+    "B": 3,
+    "C": 3,
+    "D": 2,
+    "E": 1,
+    "F": 4,
+    "G": 2,
+    "H": 4,
+    "I": 1,
+    "J": 8,
+    "K": 5,
+    "L": 1,
+    "M": 3,
+    "N": 1,
+    "O": 1,
+    "P": 3,
+    "Q": 10,
+    "R": 1,
+    "S": 1,
+    "T": 1,
+    "U": 1,
+    "V": 4,
+    "W": 4,
+    "X": 8,
+    "Y": 4,
+    "Z": 10,
+    "?": 0
+   },
+   "bingoBonus": 50,
+   "bingoTiles": 7,
+   "board": [
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "....LEGIT......",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "..............."
+   ],
+   "rack": "AEOTXNS",
+   "dictionary": [
+    "AXONES",
+    "AXONE",
+    "AXON",
+    "EXON",
+    "TAXES",
+    "TAX",
+    "AXE",
+    "AXES",
+    "SEX",
+    "SAX",
+    "LA",
+    "EX",
+    "IS",
+    "EL",
+    "OE",
+    "ELEGIT",
+    "ELEGITS",
+    "AX",
+    "OX",
+    "XU",
+    "XI",
+    "TO",
+    "IT",
+    "TI",
+    "GO",
+    "GI",
+    "LEG",
+    "GEL",
+    "LIE",
+    "LIT",
+    "TIE",
+    "GET",
+    "TEN",
+    "NET",
+    "LET",
+    "EON",
+    "ONE",
+    "NOSE",
+    "ONES",
+    "TAO",
+    "OAT",
+    "ATE",
+    "EAT",
+    "TEA",
+    "SEA",
+    "SAT",
+    "SON",
+    "TON",
+    "EONS",
+    "STONE",
+    "NOTES",
+    "ATONE",
+    "ATONES"
+   ],
+   "expected": {
+    "word": "AXONES",
+    "score": 36,
+    "direction": "down",
+    "start": [
+     3,
+     3
+    ],
+    "end": [
+     8,
+     3
+    ]
+   }
   }
  ]
 }
