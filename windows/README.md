@@ -1,7 +1,8 @@
 # Words Helper — Windows
 
-Stage 1 Windows half: the C++ solver core (same contract as
-`shared/SPEC.md`), a minimal Win32 front end, and the self-update path.
+Windows half: the C++ solver core (same contract as `shared/SPEC.md`),
+a minimal Win32 front end, the self-update path, and — since Stage 2 —
+offline board detection from a screenshot.
 
 ## Layout
 
@@ -29,6 +30,50 @@ Stage 1 Windows half: the C++ solver core (same contract as
   next to the test executable, one line per vector:
   `<id> <word|NULL> <score> <direction> <startRow,startCol>`
   (a null move prints `<id> NULL 0 - -`).
+
+## Board detection (Stage 2)
+
+`src/detect.cpp` transcribes a board screenshot into exactly the
+solver's input format, deriving everything from the image itself (no
+assumed board size, position, or bonus layout):
+
+1. Locate the board: gradient profiles → candidate grid lattices per
+   axis → joint row/column verification → per-line snapping. The board
+   is usually a sub-rectangle of the screenshot, never assumed to be
+   full-frame.
+2. Classify each cell from its interior: start marker (purple `+`),
+   tile (one dominant centred glyph), bonus cell (colour family plus
+   the printed DL/TL/DW/TW label), or plain empty.
+3. Read tile letters by template matching against glyph masks rendered
+   from open fonts (`tools/gen_templates.py` →
+   `include/glyph_templates.h`), with structural letterform checks for
+   the confusable O/P/Q/R set.
+4. Cells a tile covers cannot show their bonus; a known-layout
+   fingerprint (`tools/gen_layouts.py` → `include/known_layouts.h`,
+   generated from `shared/vectors.json`) fills only those cells, and
+   only when no visible bonus contradicts the layout and agreement is
+   overwhelming. Visible detections always win.
+5. Find the rack as a row of tile-coloured squares below the board
+   (largest size cluster, so smaller tile rows elsewhere on screen are
+   ignored) and read its letters the same way.
+
+Image decoding uses the single-header stb_image (`third_party/`,
+MIT/public-domain). The offline harness prints a transcription as JSON:
+
+```
+WordsHelperDetect <image.png|jpg> [--vectors shared/vectors.json --vector <id>]
+```
+
+With `--vectors/--vector` it also feeds the detected board to the
+solver (borrowing only that vector's letter values, bingo settings and
+dictionary) and verifies the returned move with the independent
+checker.
+
+CI detection tests run on procedurally generated synthetic boards
+(`tools/gen_fixtures.py` → `tests/fixtures/`, each with a ground-truth
+JSON): two styles (light and dark), known and random bonus layouts,
+sizes 9–15. Real screenshots are personal and are never committed;
+they are verified locally with the harness instead.
 
 ## Building with Visual Studio
 
