@@ -120,9 +120,10 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item windows/build/Release/WordsHelper.exe dist/
           Copy-Item windows/build/Release/WordsHelperUpdater.exe dist/
+          Copy-Item shared/dictionary/enable1.txt dist/words.txt
           $zip = "WordsHelper-${{ needs.vars.outputs.version }}.zip"
-          Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe -DestinationPath "dist/$zip"
-          Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe
+          Compress-Archive -Path dist/WordsHelper.exe, dist/WordsHelperUpdater.exe, dist/words.txt -DestinationPath "dist/$zip"
+          Remove-Item dist/WordsHelper.exe, dist/WordsHelperUpdater.exe, dist/words.txt
           $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $zip" | Out-File -Encoding ascii "dist/$zip.sha256"
       - uses: actions/upload-artifact@v4

@@ -19,8 +19,14 @@ offline board detection from a screenshot.
   the helper.
 - `src/app_main.cpp` — `WordsHelper` Win32 GUI (Windows only): name,
   version, persisted Stable/Beta channel toggle (stored in
-  `WordsHelper.ini` next to the exe), Start/Stop placeholders, and
-  Check for updates.
+  `WordsHelper.ini` next to the exe), Start/Stop placeholders, Check
+  for updates, and the screenshot test flow (below).
+- `src/app_flow.cpp` — the detect → profile → solve path the GUI
+  calls: picks the scoring profile from the detector's matched layout,
+  builds the solver problem, and reports honest outcome states (no
+  board / no dictionary / unreadable rack / no legal move). Shared with
+  `tests/app_flow_tests.cpp`, which runs the same path in CI over the
+  synthetic fixtures with the bundled dictionary.
 - `src/updater_main.cpp` — `WordsHelperUpdater` helper: waits for the
   main process to exit, extracts the update zip over the install
   directory, and relaunches the main exe.
@@ -69,6 +75,20 @@ solver (borrowing only that vector's letter values, bingo settings and
 dictionary) and verifies the returned move with the independent
 checker.
 
+## Screenshot test flow (app)
+
+The GUI's **Open screenshot...** button (or drag-and-drop onto the
+window) runs detection on the image and solves it with the bundled
+dictionary (`words.txt` next to the exe — the ENABLE1 list from
+`shared/dictionary/`, copied there at build time and shipped in the
+release zip). The window shows the screenshot with the detected board
+outlined in yellow, the start cell in cyan, and the best move's cells
+highlighted in green, plus a text panel with the detected board,
+bonuses, rack, and the suggested move in plain terms. When no board is
+found, the rack can't be read, or no legal move exists, the panel says
+exactly that instead of suggesting anything. Analysis runs on a worker
+thread; a 15x15 board can take a few seconds.
+
 CI detection tests run on procedurally generated synthetic boards
 (`tools/gen_fixtures.py` → `tests/fixtures/`, each with a ground-truth
 JSON): two styles (light and dark), known and random bonus layouts,
@@ -108,8 +128,9 @@ and used for update comparisons.
 ## How CI builds it
 
 CI uses a `windows-latest` runner: configure with CMake, build in
-Release, run `ctest`, then package `WordsHelper.exe` and
-`WordsHelperUpdater.exe` into `WordsHelper-<version>.zip` (with
+Release, run `ctest`, then package `WordsHelper.exe`,
+`WordsHelperUpdater.exe` and `words.txt` (the dictionary) into
+`WordsHelper-<version>.zip` (with
 Compress-Archive) together with a `WordsHelper-<version>.zip.sha256`
 asset on the GitHub release. The app's updater downloads exactly those
 assets from `brandonmathew/Words-Helper` releases: Beta channel takes
