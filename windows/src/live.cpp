@@ -52,6 +52,21 @@ RectD cellRectScreen(const Detection& det, int row, int col, int imgW, int imgH,
     return imageToScreen(cellRectImage(det, row, col), imgW, imgH, clientScreen);
 }
 
+Image imageFromBgra(const uint32_t* px, int w, int h) {
+    Image out;
+    if (!px || w <= 0 || h <= 0) return out;
+    out.width = w;
+    out.height = h;
+    out.rgb.resize(static_cast<size_t>(w) * h * 3);
+    for (int i = 0; i < w * h; ++i) {
+        uint32_t v = px[i]; // bytes [B, G, R, A] in memory order
+        out.rgb[3 * i] = static_cast<uint8_t>((v >> 16) & 0xFF);     // R
+        out.rgb[3 * i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);  // G
+        out.rgb[3 * i + 2] = static_cast<uint8_t>(v & 0xFF);         // B
+    }
+    return out;
+}
+
 std::string boardSignature(const Detection& det) {
     if (!det.ok || det.size <= 0) return "";
     std::string sig;

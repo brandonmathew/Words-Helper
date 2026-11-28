@@ -1,13 +1,21 @@
 // Live-mode tests (Stage 3): the coordinate mapping the capture and
 // overlay code uses (image space -> client space -> screen space,
-// including DPI-style scaling), the board signature, and the
-// change/settle tracking that decides when the live loop solves.
+// including DPI-style scaling), the board signature, the
+// change/settle tracking that decides when the live loop solves, and
+// the captured-frame conversion the live path feeds the detector.
 //
-//   live_tests
+//   live_tests [fixtures-dir]
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <vector>
 
+#include "json.h"
 #include "live.h"
 
 namespace {
@@ -41,9 +49,52 @@ Detection sampleDetection() {
     return d;
 }
 
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+// The live capture path, end to end minus the OS call: pack a loaded
+// image's pixels into DIB form (bytes [B,G,R,A] per pixel), convert
+// with imageFromBgra exactly as captureWindowClient does, and require
+// the detector to read the result exactly. This is the regression test
+// for the beta.5 live failure, where the conversion swapped red and
+// blue and the rack's warm-colour search found no tiles at all.
+void runCapturePathFixture(const std::filesystem::path& jsonPath) {
+    std::string err;
+    JsonValue truth = parseJson(readFile(jsonPath), &err);
+    std::string id = truth.find("id")->asString();
+    std::filesystem::path imgPath = jsonPath;
+    imgPath.replace_extension(".png");
+    Image img;
+    check(loadImage(imgPath.string(), img), id + " (capture path): image loads");
+    if (img.width <= 0) return;
+    std::vector<uint32_t> dib(static_cast<size_t>(img.width) * img.height);
+    for (size_t i = 0; i < dib.size(); ++i) {
+        uint32_t r = img.rgb[3 * i], g = img.rgb[3 * i + 1], b = img.rgb[3 * i + 2];
+        dib[i] = 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+    Image frame = imageFromBgra(dib.data(), img.width, img.height);
+    check(frame.rgb == img.rgb, id + " (capture path): conversion round-trips the pixels");
+    Detection d = detectBoard(frame);
+    check(d.ok, id + " (capture path): board located");
+    if (!d.ok) return;
+    int n = truth.find("size")->asInt();
+    check(d.size == n, id + " (capture path): size");
+    bool boardOk = true;
+    const JsonValue* board = truth.find("board");
+    for (int r = 0; r < n && boardOk; ++r)
+        if (d.board[r] != board->array[r].asString()) boardOk = false;
+    check(boardOk, id + " (capture path): board letters");
+    check(d.rack == truth.find("rack")->asString(), id + " (capture path): rack letters");
+    check(d.rackDisplay == truth.find("rackDisplay")->asString(), id + " (capture path): rack slots");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     Detection det = sampleDetection();
 
     // Image-space geometry comes straight from the detection.
@@ -117,6 +168,40 @@ int main() {
         t.reset();
         check(!t.observe("C"), "tracker: reset clears handled state (first sighting)");
         check(t.observe("C"), "tracker: after reset the board settles again");
+    }
+
+    // Captured-frame conversion: DIB pixels are bytes [B,G,R,A], so a
+    // little-endian uint32 holds blue in the low byte and red at >>16.
+    {
+        // One pixel with distinct channels: B=0x10, G=0x20, R=0x30.
+        uint32_t px = 0xFF302010u;
+        Image img = imageFromBgra(&px, 1, 1);
+        check(img.width == 1 && img.height == 1 && img.rgb.size() == 3,
+              "bgra: 1x1 frame shape");
+        check(img.rgb[0] == 0x30 && img.rgb[1] == 0x20 && img.rgb[2] == 0x10,
+              "bgra: channels land in R,G,B order");
+        // A cream rack-tile face (as measured on a real PlayScrabble
+        // frame): R=250, G=207, B=137. The rack search needs R-B > 30;
+        // with red/blue swapped this pixel reads -113 and the tile is
+        // invisible — the beta.5 live failure.
+        uint32_t tile = 0xFF000000u | (250u << 16) | (207u << 8) | 137u;
+        Image timg = imageFromBgra(&tile, 1, 1);
+        check((int)timg.rgb[0] - (int)timg.rgb[2] == 113,
+              "bgra: warm tile pixel keeps R-B = +113");
+        check(imageFromBgra(nullptr, 4, 4).rgb.empty(), "bgra: null pixels give an empty image");
+        check(imageFromBgra(&px, 0, 4).rgb.empty(), "bgra: zero width gives an empty image");
+    }
+
+    // Full capture path over the synthetic fixtures, when given a
+    // fixtures directory (CI does; a bare local run may omit it).
+    if (argc > 1) {
+        std::filesystem::path dir = argv[1];
+        std::vector<std::filesystem::path> jsons;
+        for (const auto& e : std::filesystem::directory_iterator(dir))
+            if (e.path().extension() == ".json") jsons.push_back(e.path());
+        std::sort(jsons.begin(), jsons.end());
+        check(!jsons.empty(), "capture path: fixtures found");
+        for (const auto& j : jsons) runCapturePathFixture(j);
     }
 
     std::cout << (g_failures == 0 ? "ALL PASS" : "FAILURES") << ": " << g_passes

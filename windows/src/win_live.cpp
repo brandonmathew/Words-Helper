@@ -159,15 +159,7 @@ bool captureWindowClient(HWND hwnd, Image& out, std::string& error) {
         error = "capturing the window failed";
         return false;
     }
-    out.width = w;
-    out.height = h;
-    out.rgb.assign(static_cast<size_t>(w) * h * 3, 0);
-    for (int i = 0; i < w * h; ++i) {
-        uint32_t v = px[i]; // BGRA in memory order
-        out.rgb[3 * i] = static_cast<uint8_t>(v & 0xFF);
-        out.rgb[3 * i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
-        out.rgb[3 * i + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
-    }
+    out = imageFromBgra(px, w, h);
     DeleteObject(bmp);
     return true;
 }
