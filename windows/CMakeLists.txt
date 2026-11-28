@@ -84,6 +84,10 @@ target_link_libraries(WordsHelperUpdater PRIVATE words_helper_solver)
 if(WIN32)
   add_executable(WordsHelper WIN32 src/app_main.cpp src/win_live.cpp)
   target_link_libraries(WordsHelper PRIVATE words_helper_solver comdlg32 shell32 msimg32)
+  if(MINGW)
+    # The app entry point is wWinMain; MinGW needs -municode to find it.
+    target_link_options(WordsHelper PRIVATE -municode)
+  endif()
   # The app loads its dictionary from words.txt next to the executable.
   add_custom_command(TARGET WordsHelper POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

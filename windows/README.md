@@ -95,6 +95,45 @@ JSON): two styles (light and dark), known and random bonus layouts,
 sizes 9–15. Real screenshots are personal and are never committed;
 they are verified locally with the harness instead.
 
+## Auto-update (Stage 3)
+
+On launch the app checks GitHub Releases for its channel by itself
+(the **Auto-update** checkbox, on by default, persisted as
+`autoupdate=On|Off` in `WordsHelper.ini` next to the channel). A newer
+version is downloaded in the background and SHA-256 verified; once it
+is staged, a banner offers **Restart to update** (the updater helper
+swaps the files and relaunches) or **Later** (dismissed for the
+session). The banner never appears while an analysis is running — it
+waits for the analysis to finish. The manual **Check for updates**
+button keeps the Stage 1 flow (prompt, then download + apply at once).
+
+## Live mode (Stage 3)
+
+**Pick window...** lists the visible top-level windows (title +
+process); pick the game — PlayScrabble in a browser window, or Google
+Play Games. **Start live** then captures that window's client area
+about once a second (`src/win_live.cpp`: `PrintWindow` with
+`PW_RENDERFULLCONTENT`, so browser windows render even when covered,
+with a screen-copy fallback) and runs the same detect → solve path as
+a screenshot. A board is solved once it has been seen unchanged in two
+consecutive frames (`SettleTracker` in `src/live.cpp`); solving takes
+a few seconds, and the previous move stays on the overlay meanwhile.
+
+The overlay is a transparent, always-on-top window placed exactly over
+the game's client area. It draws the board outline, the best move's
+cells in green, and a "WORD - NN pts" label. It is click-through and
+no-activate (`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`), tracks the game
+window as it moves or resizes (the app runs per-monitor DPI aware, so
+all geometry is physical pixels), and hides when the game is
+minimized, closed, or its board is no longer visible. It is
+show-only: nothing ever sends input to the game.
+
+The coordinate mapping (captured frame → client area → screen) and
+the settle tracking are pure code in `src/live.cpp`, unit-tested by
+`tests/live_tests.cpp`; the update decision logic is covered by
+`tests/updater_tests.cpp`. The capture, overlay, and GUI themselves
+can only be exercised on a real desktop.
+
 ## Building with Visual Studio
 
 1. Open this `windows/` folder in Visual Studio (File → Open → Folder);
