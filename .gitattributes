@@ -1,3 +1,5 @@
-# The bundled dictionary is hashed data (see shared/dictionary/ENABLE-NOTICE.md):
-# never let checkout line-ending conversion change its bytes.
+# The bundled dictionaries are hashed data (see shared/dictionary/):
+# never let checkout line-ending conversion change their bytes.
 shared/dictionary/enable1.txt -text
+shared/dictionary/nwl2023.txt -text
+shared/dictionary/wwf.txt -text

@@ -1,19 +1,49 @@
 # Dictionary note
 
-The solver takes its dictionary as an input (see SPEC.md). Two kinds of
-word lists exist in this repo:
+The solver takes its dictionary as an input (see SPEC.md). Three kinds
+of word lists exist in this repo:
 
-1. **Tiny hand-built test lists** inside `vectors.json`. These exist only
-   to test the solver cores against hand-verifiable expectations.
-2. **One real bundled dictionary:** ENABLE1 (public domain), stored at
-   `shared/dictionary/enable1.txt` with its provenance and licence notice
-   in `shared/dictionary/ENABLE-NOTICE.md`. The Windows app ships it in
-   the release zip as `words.txt` next to the executables and loads it at
-   runtime, so the moves it suggests are real words, not test data.
+1. **Tiny hand-built test lists** inside `vectors.json`. These exist
+   only to test the solver cores against hand-verifiable expectations.
+2. **The two per-game lists the app actually uses**, both stored in
+   `shared/dictionary/` and shipped in the release zip next to the
+   executables. The app detects which game a board belongs to (the
+   profile logic in the Windows app flow) and loads the matching
+   list, and the result panel always names the dictionary that
+   produced a suggestion, with its word count:
+   - **Scrabble → `nwl2023.txt`** (shipped as `words-scrabble.txt`):
+     the NASPA Word List 2023, 196,601 words. PlayScrabble's official
+     help names the NASPA Word List for English US validation;
+     NWL2023 is the current edition of that list. Provenance and
+     licensing: `shared/dictionary/NWL2023-NOTICE.md`.
+   - **Words With Friends → `wwf.txt`** (shipped as `words-wwf.txt`):
+     the game's own lexicon as extracted from the app (Words With
+     Friends 5.90), 173,098 words. Zynga does not publish its list,
+     and the extraction may lag the game's current dictionary.
+     Provenance and honest limits: `shared/dictionary/WWF-NOTICE.md`.
+   - If the game cannot be identified (no known layout matched), the
+     app falls back to the Scrabble list and the result panel says
+     the game was assumed.
+3. **ENABLE1** (`shared/dictionary/enable1.txt`, public domain) is
+   kept in the repo for history only. It was the bundled dictionary
+   up to beta.8, but it is neither game's list — it is no longer
+   shipped in the release zip and the app no longer loads it.
 
-ENABLE1 is a general Scrabble-style lexicon, **not** either game's exact
-validation list. Words With Friends and Scrabble use different word
-lists, and ENABLE differs from both (for example it lacks QI and ZA).
-Sourcing and bundling per-game exact dictionaries — with a licence/terms
-check for each — remains a **Stage 5** task. Until then, no other full
-word list is bundled, downloaded, or copied from any other project.
+## How different the lists are (measured)
+
+| | ENABLE1 | NWL2023 (Scrabble) | WWF |
+| --- | ---: | ---: | ---: |
+| Words | 172,823 | 196,601 | 173,098 |
+| Words ENABLE1 has that the game rejects | — | 4,684 | 130 |
+| Game words ENABLE1 misses | — | 28,462 | 405 |
+
+The two game lists also differ from each other: 28,205 words are in
+NWL2023 but not WWF, and 4,702 are in WWF but not NWL2023. Concrete
+examples:
+
+- **QI, ZA** — valid in both games; ENABLE1 lacks both.
+- **OK, EW** — valid Scrabble (NWL2023); Words With Friends rejects
+  both.
+- **ZEN, TEXTING** — valid in both games (named by Zynga as its own
+  additions to WWF); ENABLE1 lacks both.
+- **ABO** — ENABLE1 suggests it; both games reject it.
