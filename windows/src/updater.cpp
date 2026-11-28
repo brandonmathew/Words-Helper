@@ -174,19 +174,76 @@ UpdateInfo selectUpdate(const std::string& releasesJson, Channel channel,
     return info;
 }
 
-Channel loadChannel() {
-    std::ifstream in(configPath());
-    if (!in) return Channel::Beta;
+std::string iniValue(const std::string& contents, const std::string& key) {
+    std::string prefix = key + "=";
+    std::istringstream in(contents);
     std::string line;
     while (std::getline(in, line)) {
-        if (line.rfind("channel=", 0) == 0) return channelFromName(line.substr(8));
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind(prefix, 0) == 0) return line.substr(prefix.size());
     }
-    return Channel::Beta;
+    return "";
 }
 
-void saveChannel(Channel c) {
-    std::ofstream out(configPath(), std::ios::trunc);
-    if (out) out << "channel=" << channelName(c) << "\n";
+std::string iniSet(const std::string& contents, const std::string& key,
+                   const std::string& value) {
+    std::string prefix = key + "=";
+    std::istringstream in(contents);
+    std::ostringstream out;
+    std::string line;
+    bool written = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.rfind(prefix, 0) == 0) {
+            if (!written) {
+                out << prefix << value << "\n";
+                written = true;
+            }
+            continue; // drop duplicate keys
+        }
+        if (!line.empty()) out << line << "\n";
+    }
+    if (!written) out << prefix << value << "\n";
+    return out.str();
+}
+
+namespace {
+
+std::string readConfig() {
+    std::ifstream in(configPath(), std::ios::binary);
+    if (!in) return "";
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+void writeConfigKey(const std::string& key, const std::string& value) {
+    std::string updated = iniSet(readConfig(), key, value);
+    std::ofstream out(configPath(), std::ios::trunc | std::ios::binary);
+    if (out) out << updated;
+}
+
+} // namespace
+
+Channel loadChannel() {
+    std::string v = iniValue(readConfig(), "channel");
+    return v.empty() ? Channel::Beta : channelFromName(v);
+}
+
+void saveChannel(Channel c) { writeConfigKey("channel", channelName(c)); }
+
+bool loadAutoUpdate() {
+    std::string v = iniValue(readConfig(), "autoupdate");
+    if (v.empty()) return true; // default on
+    return v != "Off" && v != "off" && v != "0";
+}
+
+void saveAutoUpdate(bool on) { writeConfigKey("autoupdate", on ? "On" : "Off"); }
+
+bool shouldPromptForUpdate(bool autoUpdateEnabled, bool updateStaged,
+                           bool dismissedThisSession, bool analysisRunning) {
+    return autoUpdateEnabled && updateStaged && !dismissedThisSession &&
+           !analysisRunning;
 }
 
 #ifdef _WIN32
@@ -254,7 +311,8 @@ UpdateInfo checkForUpdates(Channel channel, const std::string& currentVersion) {
 #endif
 }
 
-bool downloadAndApply(const UpdateInfo& info, std::string& error) {
+bool downloadUpdate(const UpdateInfo& info, std::string& stagedZipPath,
+                    std::string& error) {
 #ifdef _WIN32
     if (info.assetUrl.empty() || info.sha256Url.empty()) {
         error = "update is missing its download URL or .sha256 asset";
@@ -277,19 +335,31 @@ bool downloadAndApply(const UpdateInfo& info, std::string& error) {
         error = "SHA-256 verification failed; update discarded";
         return false;
     }
-    std::string dir = exeDir();
-    std::string zipPath = dir + "/WordsHelper-update.zip";
+    std::string zipPath = exeDir() + "/WordsHelper-update.zip";
     {
         std::ofstream out(zipPath, std::ios::binary);
         if (!out) { error = "cannot write the downloaded update"; return false; }
         out.write(reinterpret_cast<const char*>(zip.data()),
                   static_cast<std::streamsize>(zip.size()));
     }
+    stagedZipPath = zipPath;
+    return true;
+#else
+    (void)info; (void)stagedZipPath;
+    error = "updates are only available in the Windows build";
+    return false;
+#endif
+}
+
+bool applyStagedUpdate(const std::string& stagedZipPath, std::string& error) {
+#ifdef _WIN32
+    std::string dir = exeDir();
     char exeBuf[MAX_PATH];
     DWORD n = GetModuleFileNameA(nullptr, exeBuf, MAX_PATH);
     std::string exePath(exeBuf, n);
     std::string helper = dir + "/WordsHelperUpdater.exe";
-    std::string cmd = "\"" + helper + "\" \"" + exePath + "\" \"" + zipPath + "\" \"" + dir + "\"";
+    std::string cmd = "\"" + helper + "\" \"" + exePath + "\" \"" + stagedZipPath +
+                      "\" \"" + dir + "\"";
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -302,10 +372,16 @@ bool downloadAndApply(const UpdateInfo& info, std::string& error) {
     CloseHandle(pi.hProcess);
     return true;
 #else
-    (void)info;
+    (void)stagedZipPath;
     error = "updates are only available in the Windows build";
     return false;
 #endif
+}
+
+bool downloadAndApply(const UpdateInfo& info, std::string& error) {
+    std::string stagedZipPath;
+    if (!downloadUpdate(info, stagedZipPath, error)) return false;
+    return applyStagedUpdate(stagedZipPath, error);
 }
 
 } // namespace wordshelper

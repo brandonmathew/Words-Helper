@@ -34,10 +34,43 @@ struct UpdateInfo {
 UpdateInfo selectUpdate(const std::string& releasesJson, Channel channel,
                         const std::string& currentVersion);
 
-// Loads/saves the update channel in a small config file that lives next
-// to the executable (WordsHelper.ini, key channel=Stable|Beta).
+// Loads/saves settings in a small config file that lives next to the
+// executable (WordsHelper.ini). Keys: channel=Stable|Beta and
+// autoupdate=On|Off. Saving one key preserves the others.
 Channel loadChannel();
 void saveChannel(Channel c);
+
+// Auto-update setting (Stage 3): when on (the default), the app checks
+// for updates by itself on launch and downloads any newer version in
+// the background, then prompts to restart.
+bool loadAutoUpdate();
+void saveAutoUpdate(bool on);
+
+// Pure INI helpers (the config file is a flat list of key=value lines).
+// iniValue returns "" when the key is absent; iniSet returns the file
+// contents with the key set, preserving other lines and their order.
+std::string iniValue(const std::string& contents, const std::string& key);
+std::string iniSet(const std::string& contents, const std::string& key,
+                   const std::string& value);
+
+// Stage 3 auto-update prompt gating: a staged (downloaded + verified)
+// update may be shown to the user only when the auto-update setting is
+// on, the user has not dismissed it this session, and no analysis is
+// currently running (the prompt waits for the analysis to finish).
+bool shouldPromptForUpdate(bool autoUpdateEnabled, bool updateStaged,
+                           bool dismissedThisSession, bool analysisRunning);
+
+// Downloads the update and verifies its SHA-256 against the .sha256
+// asset, writing the verified zip next to the executable without
+// applying it. On success stagedZipPath holds the zip's path.
+// Windows only.
+bool downloadUpdate(const UpdateInfo& info, std::string& stagedZipPath,
+                    std::string& error);
+
+// Launches WordsHelperUpdater to apply a previously staged update zip
+// (see downloadUpdate); on success the caller should exit so the helper
+// can replace files. Windows only.
+bool applyStagedUpdate(const std::string& stagedZipPath, std::string& error);
 
 // Performs the full check over HTTPS (WinHTTP, Windows only). On other
 // platforms returns ok=false with an explanatory error.
