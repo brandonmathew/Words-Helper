@@ -24,6 +24,8 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.makoallc.wordshelper.core.Analysis
 import com.makoallc.wordshelper.core.AnalysisStatus
 import com.makoallc.wordshelper.core.Detection
@@ -56,9 +58,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Intent extra for the debuggable-builds-only crash trigger. */
         const val TEST_CRASH_EXTRA = "com.makoallc.wordshelper.TEST_CRASH"
-
-        /** Intent extra: open the framing UI over the capture service's pending still. */
-        const val EXTRA_OPEN_FRAMING = "com.makoallc.wordshelper.OPEN_FRAMING"
     }
 
     private lateinit var statusText: TextView
@@ -80,7 +79,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var frameNoRackButton: Button
     private var framingBitmap: Bitmap? = null
     private var framingImage: RasterImage? = null
-    private var framingLive = false
     private var framingBoardStage = true
     private var chosenBoardRect: IntRect? = null
     private var chosenBoardSize = 11
@@ -137,6 +135,19 @@ class MainActivity : ComponentActivity() {
             setPadding(48, 64, 48, 48)
         }
         val root = ScrollView(this).apply { addView(column) }
+        // Issue #54: with targetSdk 35 the activity draws edge to
+        // edge, and nothing in the app applied the system-bar
+        // insets, so the column ran under the status bar at the top
+        // and the navigation bar at the bottom (buttons and status
+        // text sliced at the screen edges on Brandon's S25). Pad
+        // the scroll viewport by the system bars so content always
+        // starts below the status bar and can scroll clear of the
+        // navigation bar.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
 
         column.addView(TextView(this).apply {
             text = "Words Helper"
@@ -229,7 +240,10 @@ class MainActivity : ComponentActivity() {
             setPadding(0, 12, 0, 4)
         }
         frameControls.addView(frameHint)
-        frameSizeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        // Issue #54: the two size labels side by side in one
+        // horizontal row are wider than the screen — the second
+        // label wrapped and was half cut off. Stack them vertically.
+        frameSizeGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         val size11 = RadioButton(this).apply {
             text = "11 × 11 — Words With Friends"
             id = 11
@@ -320,9 +334,9 @@ class MainActivity : ComponentActivity() {
         }
         frameBtn.setOnClickListener {
             if (CaptureService.running) {
-                statusText.text = "Requesting a frame… if the still shows this app " +
-                    "instead of your game, switch to the game and tap \"Frame board\" " +
-                    "in the Words Helper notification instead."
+                statusText.text = "The framing overlay is open — switch to your " +
+                    "game and drag the frames over the board and rack, then " +
+                    "tap Confirm in the overlay."
                 startService(CaptureService.frameRequestIntent(this, openActivity = false))
             } else {
                 statusText.text = "Live capture is off — start it first, then frame the board."
@@ -397,7 +411,7 @@ class MainActivity : ComponentActivity() {
                 val (bitmap, image) = outcome
                 shotImage.setImageBitmap(bitmap)
                 resultText.text = ""
-                enterFraming(bitmap, image, live = false)
+                enterFraming(bitmap, image)
             }
         }
     }
@@ -432,15 +446,26 @@ class MainActivity : ComponentActivity() {
         return IntRect(board.left, top.roundToInt(), board.right, (top + rackH).roundToInt())
     }
 
-    private fun enterFraming(bitmap: Bitmap, image: RasterImage, live: Boolean) {
+    private fun enterFraming(bitmap: Bitmap, image: RasterImage) {
         framingBitmap = bitmap
         framingImage = image
-        framingLive = live
         framingBoardStage = true
         chosenBoardSize = savedBoardSize()
+        // Issue #54: size the framing container to the IMAGE's
+        // aspect ratio. BoardFrameView draws FIT_CENTER; with a
+        // fixed-height box (previously 62% of screen height) a
+        // full-display still was height-limited and drawn small in
+        // the middle with large white margins — framing precisely
+        // was unusable. With the container's aspect equal to the
+        // image's, FIT_CENTER fills it exactly: no letterbox, and
+        // the view-to-image transform is a pure scale from (0,0),
+        // so the framed rectangle stays in image coordinates.
+        // The column's horizontal padding is 48px on each side.
+        val availWidth = resources.displayMetrics.widthPixels - 96
+        val frameHeight = (availWidth.toDouble() * image.height / image.width).toInt()
         shotFrame.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            (resources.displayMetrics.heightPixels * 0.62).toInt(),
+            frameHeight,
         )
         shotImage.visibility = View.GONE
         overlay.visibility = View.GONE
@@ -478,10 +503,8 @@ class MainActivity : ComponentActivity() {
 
     private fun cancelFraming() {
         exitFramingUi()
-        if (!framingLive) {
-            shotImage.visibility = View.VISIBLE
-            overlay.visibility = View.VISIBLE
-        }
+        shotImage.visibility = View.VISIBLE
+        overlay.visibility = View.VISIBLE
         resultText.text = "Framing cancelled."
     }
 
@@ -507,15 +530,10 @@ class MainActivity : ComponentActivity() {
     private fun finishFraming(rackRect: IntRect?) {
         val image = framingImage ?: return
         val boardRect = chosenBoardRect ?: return
-        val live = framingLive
         frameControls.visibility = View.GONE
         if (rackRect == null) {
             exitFramingUi()
-            if (live) {
-                sendSessionFrame(boardRect, null, null, null)
-            } else {
-                solveScreenshot(boardRect, null, null)
-            }
+            solveScreenshot(boardRect, null, null)
             return
         }
         resultText.text = "Reading the rack…"
@@ -532,11 +550,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (slots.all { it.state == RackSlotState.LETTER }) {
                     exitFramingUi()
-                    if (live) {
-                        sendSessionFrame(boardRect, rackRect, null, null)
-                    } else {
-                        solveScreenshot(boardRect, rackRect, det)
-                    }
+                    solveScreenshot(boardRect, rackRect, det)
                 } else {
                     pendingSlots = slots.toMutableList()
                     pendingDetection = det
@@ -612,32 +626,10 @@ class MainActivity : ComponentActivity() {
         val det = pendingDetection ?: return
         val boardRect = chosenBoardRect ?: return
         val rackRect = pendingRackRect
-        val live = framingLive
         val (rack, display) = rackStrings(slots)
         val confirmed = det.withRack(rack, display)
         exitFramingUi()
-        if (live) {
-            sendSessionFrame(boardRect, rackRect, rack, display)
-        } else {
-            solveScreenshot(boardRect, rackRect, confirmed)
-        }
-    }
-
-    /** Hands the framed session to the capture service (live flow). */
-    private fun sendSessionFrame(
-        boardRect: IntRect,
-        rackRect: IntRect?,
-        confirmedRack: String?,
-        confirmedRackDisplay: String?,
-    ) {
-        val image = framingImage ?: return
-        startService(
-            CaptureService.setFrameIntent(
-                this, boardRect, chosenBoardSize, rackRect,
-                image.width, image.height, confirmedRack, confirmedRackDisplay,
-            ),
-        )
-        statusText.text = "Board framed — live capture is watching the framed board."
+        solveScreenshot(boardRect, rackRect, confirmed)
     }
 
     /** Runs the framed analysis for the screenshot flow and shows it. */
@@ -662,23 +654,6 @@ class MainActivity : ComponentActivity() {
                 resultText.text = describe(analysis)
             }
         }
-    }
-
-    /** Opens framing over the capture service's pending still, if any. */
-    private fun consumeFramingFrame() {
-        if (frameView.visibility == View.VISIBLE) return
-        val frame = CaptureService.pendingFramingFrame ?: return
-        CaptureService.pendingFramingFrame = null
-        val bitmap = Bitmap.createBitmap(
-            frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888,
-        )
-        enterFraming(bitmap, frame, live = true)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        consumeFramingFrame()
     }
 
     private fun describe(a: Analysis): String {
@@ -726,16 +701,11 @@ class MainActivity : ComponentActivity() {
         CaptureService.statusListener = { text ->
             runOnUiThread { statusText.text = text }
         }
-        CaptureService.framingListener = {
-            runOnUiThread { consumeFramingFrame() }
-        }
         statusText.text = CaptureService.lastStatus
-        consumeFramingFrame()
     }
 
     override fun onPause() {
         CaptureService.statusListener = null
-        CaptureService.framingListener = null
         super.onPause()
     }
 
