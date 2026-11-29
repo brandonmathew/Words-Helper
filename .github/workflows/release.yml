@@ -12,9 +12,9 @@ name: Release
 # exactly these asset names.
 #
 # Manual dispatch can also set windows_only to publish just the
-# Windows zip (+ .sha256) with no APK; tag pushes always build both
-# platforms. (Used while Android work is paused; the Android path is
-# unchanged.)
+# Windows zip (+ .sha256) with no APK, or android_only to publish just
+# the APK (+ .sha256) with no Windows zip; tag pushes always build
+# both platforms.
 
 on:
   push:
@@ -35,6 +35,11 @@ on:
         type: boolean
         required: true
         default: false
+      android_only:
+        description: 'Publish only the Android APK (no Windows zip)'
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: write
@@ -46,6 +51,7 @@ jobs:
       version: ${{ steps.vars.outputs.version }}
       prerelease: ${{ steps.vars.outputs.prerelease }}
       windows_only: ${{ steps.vars.outputs.windows_only }}
+      android_only: ${{ steps.vars.outputs.android_only }}
     steps:
       - id: vars
         run: |
@@ -53,15 +59,18 @@ jobs:
             VERSION="${GITHUB_REF_NAME#v}"
             if echo "$VERSION" | grep -q '-'; then PRE=true; else PRE=false; fi
             WINONLY=false
+            ANDONLY=false
           else
             VERSION="${{ inputs.version }}"
             PRE="${{ inputs.prerelease }}"
             WINONLY="${{ inputs.windows_only }}"
+            ANDONLY="${{ inputs.android_only }}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
           echo "windows_only=$WINONLY" >> "$GITHUB_OUTPUT"
-          echo "Release version: $VERSION (prerelease: $PRE, windows only: $WINONLY)"
+          echo "android_only=$ANDONLY" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION (prerelease: $PRE, windows only: $WINONLY, android only: $ANDONLY)"
 
   android:
     runs-on: ubuntu-latest
@@ -106,6 +115,7 @@ jobs:
   windows:
     runs-on: windows-latest
     needs: vars
+    if: needs.vars.outputs.android_only != 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -155,8 +165,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     needs: [vars, android, windows]
-    # Tolerate a skipped android job when publishing Windows-only.
-    if: ${{ always() && needs.windows.result == 'success' && (needs.vars.outputs.windows_only == 'true' || needs.android.result == 'success') }}
+    # Tolerate a skipped platform job when publishing single-platform.
+    if: ${{ always() && (needs.vars.outputs.android_only == 'true' || needs.windows.result == 'success') && (needs.vars.outputs.windows_only == 'true' || needs.android.result == 'success') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
