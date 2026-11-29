@@ -76,6 +76,19 @@ fun profileForDetection(det: Detection): GameProfile {
 }
 
 /**
+ * The profile for a board size the USER picked in manual framing
+ * (issue #50): 11x11 is Words With Friends, 15x15 is Scrabble. The
+ * choice is deliberate, not inferred, so the profile is not flagged
+ * assumed; any other size falls back to the size rules of
+ * [profileForDetection], flagged assumed.
+ */
+fun profileForSize(size: Int): GameProfile = when (size) {
+    11 -> wwfProfile()
+    15 -> scrabbleProfile()
+    else -> if (size == 11) wwfProfile(assumed = true) else scrabbleProfile(assumed = true)
+}
+
+/**
  * The two bundled per-game word lists. Each game validates words
  * against its own list, so the app loads both and the analysis picks
  * the one matching the detected game (see shared/DICTIONARY.md for
@@ -196,10 +209,16 @@ fun analyzeImage(img: RasterImage, dicts: DictionarySet): Analysis {
  * The profile -> solve half of [analyzeImage], for callers that
  * already hold a [Detection] (the live loop detects once per frame
  * for its settle tracking and solves the settled detection).
+ * [profileOverride] replaces the detection-derived profile — manual
+ * framing (issue #50) picks the game by the size the user chose.
  */
-fun analyzeDetection(detection: Detection, dicts: DictionarySet): Analysis {
+fun analyzeDetection(
+    detection: Detection,
+    dicts: DictionarySet,
+    profileOverride: GameProfile? = null,
+): Analysis {
     require(detection.ok) { "analyzeDetection needs a successful detection" }
-    val profile = profileForDetection(detection)
+    val profile = profileOverride ?: profileForDetection(detection)
     var rackUnreadable = 0
     for (ch in detection.rackDisplay) if (ch == '?') rackUnreadable++
     // Pick the word list for the detected game. If that list is
@@ -249,5 +268,58 @@ fun analyzeDetection(detection: Detection, dicts: DictionarySet): Analysis {
         status = AnalysisStatus.Ok,
         move = move,
         message = "Best move: ${move.word} for ${move.score} points.",
+    )
+}
+
+/**
+ * Manual-framing analysis (issue #50): the shipped app flow. The
+ * board is read from the user-framed [boardRect] at the user-picked
+ * [size] (which also picks the game profile — 11 = Words With
+ * Friends, 15 = Scrabble), and the rack from [rackRect], or not read
+ * at all when [rackRect] is null (the user chose "No rack"). No part
+ * of the automatic board/rack finding runs here.
+ */
+fun analyzeFramed(
+    img: RasterImage,
+    boardRect: IntRect,
+    size: Int,
+    rackRect: IntRect?,
+    dicts: DictionarySet,
+): Analysis {
+    val detection = detectFramed(img, boardRect, size, rackRect)
+    if (!detection.ok) {
+        return Analysis(
+            status = AnalysisStatus.NoBoard,
+            detection = detection,
+            message = "The framed board area could not be read — try framing it again.",
+        )
+    }
+    return analyzeFramedDetection(detection, size, rackRect != null, dicts)
+}
+
+/**
+ * The solve half of [analyzeFramed] for a detection the caller
+ * already holds (the live loop detects once per frame for settle
+ * tracking). Honest no-rack reporting: when the rack came back empty,
+ * the message says "No rack found" — letters are never invented from
+ * UI chrome. Framed rack slots are never "unreadable" (each slot is
+ * a letter, a blank, or empty by construction), so the unreadable
+ * count is zeroed for framed detections.
+ */
+fun analyzeFramedDetection(
+    detection: Detection,
+    size: Int,
+    rackFramed: Boolean,
+    dicts: DictionarySet,
+): Analysis {
+    val a = analyzeDetection(detection, dicts, profileForSize(size))
+        .copy(rackUnreadable = 0)
+    if (a.status != AnalysisStatus.NoRack) return a
+    return a.copy(
+        message = if (rackFramed) {
+            "No rack found in the framed rack area, so no move can be suggested."
+        } else {
+            "No rack found — you chose \"No rack\" when framing, so no move can be suggested."
+        },
     )
 }

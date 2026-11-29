@@ -26,9 +26,23 @@ import kotlin.math.sqrt
  *   5. Find the rack as a row of tile-coloured squares below the board
  *      and read its letters the same way.
  *
+ * Manual framing (issue #50): the shipped app no longer runs the
+ * board-finding stages above. [detectFramed] takes the board
+ * rectangle and size the user framed by hand, divides the rectangle
+ * into an even grid, and runs stages 2-3 on it; the rack is read from
+ * a second user-framed rectangle as exactly seven slots (or not read
+ * at all when the user says there is no rack). In the framed path a
+ * known-layout fingerprint is only a cross-check: it can report a
+ * matched layout name but never fills or overrides any cell, so every
+ * bonus the solver sees was read from the image itself. [detectBoard]
+ * (the automatic pipeline) remains for tests and comparison.
+ *
  * Pure image processing on a [RasterImage]; no Android or file access,
  * so the whole pipeline is unit-testable on the JVM.
  */
+
+/** An axis-aligned rectangle in image pixels (right/bottom exclusive-ish edges). */
+data class IntRect(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 enum class BonusSource { NONE, DETECTED, FINGERPRINT }
 
@@ -791,7 +805,13 @@ private fun looksLikeTile(cell: Crop, comps: List<Component>): Boolean {
     if (cx < 0.25 || cx > 0.75 || cy < 0.25 || cy > 0.75) return false
     for (c in sig) {
         if (c === big) continue
-        if (c.area >= 0.5 * big.area && c.height() >= 0.7 * big.height()) return false // label pair
+        // Label pair: the two printed glyphs share a font, so the
+        // second glyph is nearly as TALL as the biggest (measured
+        // height ratios 0.96-1.00, area ratios 0.44-0.92 across the
+        // real frames) — while a tile's companion ink (its value
+        // digit, a split glyph part, neighbour spill) is much
+        // shorter (<= 0.79) even when its area is comparable.
+        if (c.area >= 0.35 * big.area && c.height() >= 0.85 * big.height()) return false
     }
     return true
 }
@@ -872,18 +892,37 @@ private fun rackTiles(img: FImage, px: DoubleArray, py: DoubleArray, n: Int): Li
 
 // ---------------- main entry ----------------
 
-/** Runs the full detection pipeline on a decoded image. */
-fun detectBoard(img: RasterImage): Detection {
-    if (img.width <= 0 || img.height <= 0) return Detection()
-    val f = toFloat(img)
-    val gr = computeGradients(f)
-    val fit = findBoard(gr)
-    if (!fit.ok) return Detection()
-    val n = fit.cols.n
-    val pv = profileX(gr, fit.rows.first.toInt(), (fit.rows.first + fit.rows.pitch * n).toInt())
-    val ph = profileY(gr, fit.cols.first.toInt(), (fit.cols.first + fit.cols.pitch * n).toInt())
-    val px = refineLines(pv, fit.cols)
-    val py = refineLines(ph, fit.rows)
+/** Everything the per-cell classification stage produces. */
+private class CellRead(
+    val board: List<String>,
+    val bonuses: List<List<Bonus>>,
+    val bonusSource: List<List<BonusSource>>,
+    val bonusConfidence: List<List<Float>>,
+    val tileConfidence: List<List<Float>>,
+    val startRow: Int,
+    val startCol: Int,
+    val startConfidence: Float,
+    val fingerprintUsed: Boolean,
+    val fingerprintName: String,
+)
+
+/**
+ * Classifies every cell of the grid [px]/[py] (n+1 line positions per
+ * axis): start marker, tile letters, per-cell bonuses. When
+ * [fillFromFingerprint] is true (the automatic pipeline), a matched
+ * known layout also fills the bonuses of tile-covered cells — the
+ * only cells whose bonus the image cannot show. When false (manual
+ * framing, issue #50), the fingerprint is a cross-check only: it can
+ * report a matched layout name but fills and overrides nothing, so
+ * every bonus the solver sees was read from the image itself.
+ */
+private fun classifyCells(
+    f: FImage,
+    px: DoubleArray,
+    py: DoubleArray,
+    n: Int,
+    fillFromFingerprint: Boolean,
+): CellRead {
     val pitchX = (px[n] - px[0]) / n
     val pitchY = (py[n] - py[0]) / n
 
@@ -933,6 +972,29 @@ fun detectBoard(img: RasterImage): Detection {
                 startConfidence = 0.95f
                 continue
             }
+            // The classic WWF board's centre marker is the same '+'
+            // on PINK (measured mean hue 316, just past the purple
+            // band). The pink band is admitted only with a plus-shaped
+            // glyph — one component, roughly square, sparse fill —
+            // which no bonus label (two glyphs, or one wide merged
+            // glyph) and no measured cell of either layout matches.
+            if (h > 310f && h <= 328f && s > 0.15f) {
+                val sig = components(contrastInk(cell)).filter {
+                    it.area >= 8 && it.height() >= 0.25 * cell.h &&
+                        it.area.toDouble() / (it.width() * it.height()) >= 0.18
+                }
+                if (sig.size == 1) {
+                    val g = sig[0]
+                    val aspect = g.width().toDouble() / g.height()
+                    val fill = g.area.toDouble() / (g.width() * g.height())
+                    if (aspect in 0.7..1.45 && fill in 0.2..0.5) {
+                        startRow = r
+                        startCol = c
+                        startConfidence = 0.95f
+                        continue
+                    }
+                }
+            }
             val ink = contrastInk(cell)
             val comps = components(ink)
             if (looksLikeTile(cell, comps)) {
@@ -971,7 +1033,7 @@ fun detectBoard(img: RasterImage): Detection {
         }
     }
 
-    // Fingerprint completion: only when every visible bonus agrees.
+    // Fingerprint cross-check: only when every visible bonus agrees.
     var fingerprintUsed = false
     var fingerprintName = ""
     for (kl in KnownLayouts.LAYOUTS) {
@@ -992,20 +1054,23 @@ fun detectBoard(img: RasterImage): Detection {
         // bonus seen where the layout data has none) are tolerated when
         // agreement dominates them: layout data can omit a cell, while a
         // genuinely different layout would contradict the fingerprint on
-        // many cells at once. Visible detections always win; the layout
-        // only fills cells the image could not classify.
+        // many cells at once. Visible detections always win; in the
+        // automatic pipeline the layout only fills cells the image
+        // could not classify, and in the framed path it fills nothing.
         if (disagree == 0 && agree >= 8 && extra <= 2 && agree >= 6 * (extra + 1)) {
-            for (r in 0 until n) {
-                for (c in 0 until n) {
-                    // Only tile-covered cells take the fingerprint's
-                    // bonus: a visibly empty cell is positive evidence
-                    // the layout does not apply there.
-                    if (kl.bonuses[r][c] != Bonus.NONE &&
-                        sourceArr[r][c] == BonusSource.NONE && tile[r][c]
-                    ) {
-                        bonusesArr[r][c] = kl.bonuses[r][c]
-                        sourceArr[r][c] = BonusSource.FINGERPRINT
-                        bonusConfArr[r][c] = 0.5f
+            if (fillFromFingerprint) {
+                for (r in 0 until n) {
+                    for (c in 0 until n) {
+                        // Only tile-covered cells take the fingerprint's
+                        // bonus: a visibly empty cell is positive evidence
+                        // the layout does not apply there.
+                        if (kl.bonuses[r][c] != Bonus.NONE &&
+                            sourceArr[r][c] == BonusSource.NONE && tile[r][c]
+                        ) {
+                            bonusesArr[r][c] = kl.bonuses[r][c]
+                            sourceArr[r][c] = BonusSource.FINGERPRINT
+                            bonusConfArr[r][c] = 0.5f
+                        }
                     }
                 }
             }
@@ -1025,7 +1090,59 @@ fun detectBoard(img: RasterImage): Detection {
         startConfidence = 0.4f
     }
 
-    // Rack.
+    return CellRead(
+        board = boardArr.map { String(it) },
+        bonuses = bonusesArr.map { it.toList() },
+        bonusSource = sourceArr.map { it.toList() },
+        bonusConfidence = bonusConfArr.map { it.toList() },
+        tileConfidence = tileConfArr.map { it.toList() },
+        startRow = startRow,
+        startCol = startCol,
+        startConfidence = startConfidence,
+        fingerprintUsed = fingerprintUsed,
+        fingerprintName = fingerprintName,
+    )
+}
+
+private fun assembleDetection(
+    px: DoubleArray,
+    py: DoubleArray,
+    n: Int,
+    boardScore: Double,
+    cells: CellRead,
+    rack: Triple<String, String, List<Float>>,
+): Detection = Detection(
+    ok = true,
+    left = lround(px[0]),
+    top = lround(py[0]),
+    right = lround(px[n]),
+    bottom = lround(py[n]),
+    pitchX = (px[n] - px[0]) / n,
+    pitchY = (py[n] - py[0]) / n,
+    boardScore = boardScore,
+    size = n,
+    board = cells.board,
+    bonuses = cells.bonuses,
+    bonusSource = cells.bonusSource,
+    bonusConfidence = cells.bonusConfidence,
+    tileConfidence = cells.tileConfidence,
+    startRow = cells.startRow,
+    startCol = cells.startCol,
+    startConfidence = cells.startConfidence,
+    rack = rack.first,
+    rackDisplay = rack.second,
+    rackConfidence = rack.third,
+    fingerprintUsed = cells.fingerprintUsed,
+    fingerprintName = cells.fingerprintName,
+)
+
+/** The automatic rack search (stage 5), used by [detectBoard] only. */
+private fun readAutoRack(
+    f: FImage,
+    px: DoubleArray,
+    py: DoubleArray,
+    n: Int,
+): Triple<String, String, List<Float>> {
     val rack = StringBuilder()
     val rackDisplay = StringBuilder()
     val rackConfidence = ArrayList<Float>()
@@ -1040,29 +1157,201 @@ fun detectBoard(img: RasterImage): Detection {
             rackConfidence.add(0f)
         }
     }
+    return Triple(rack.toString(), rackDisplay.toString(), rackConfidence)
+}
 
-    return Detection(
-        ok = true,
-        left = lround(px[0]),
-        top = lround(py[0]),
-        right = lround(px[n]),
-        bottom = lround(py[n]),
-        pitchX = pitchX,
-        pitchY = pitchY,
-        boardScore = fit.score,
-        size = n,
-        board = boardArr.map { String(it) },
-        bonuses = bonusesArr.map { it.toList() },
-        bonusSource = sourceArr.map { it.toList() },
-        bonusConfidence = bonusConfArr.map { it.toList() },
-        tileConfidence = tileConfArr.map { it.toList() },
-        startRow = startRow,
-        startCol = startCol,
-        startConfidence = startConfidence,
-        rack = rack.toString(),
-        rackDisplay = rackDisplay.toString(),
-        rackConfidence = rackConfidence,
-        fingerprintUsed = fingerprintUsed,
-        fingerprintName = fingerprintName,
-    )
+/**
+ * Tile presence in one rack slot: a tile face is warm-coloured (the
+ * same red-over-blue signature the automatic rack search keys on) and
+ * fills the slot, while an empty slot shows the tray behind it. This
+ * is what separates a BLANK tile (tile present, nothing printed) from
+ * an EMPTY slot (no tile at all) — the glyph test alone cannot.
+ */
+private fun slotHasTile(crop: Crop): Boolean {
+    if (crop.w <= 0 || crop.h <= 0) return false
+    var warm = 0
+    for (y in 0 until crop.h) {
+        for (x in 0 until crop.w) {
+            val r = crop.r(x, y)
+            val b = crop.b(x, y)
+            if (r - b > 30 && r > 120) warm++
+        }
+    }
+    return warm.toDouble() / (crop.w * crop.h) >= 0.5
+}
+
+/** The three states of one rack slot (issue #50). */
+enum class RackSlotState { LETTER, BLANK, EMPTY }
+
+/**
+ * One framed rack slot as read from the image. BLANK and EMPTY are
+ * the reader's best guess from tile presence (a tile with no glyph
+ * vs no tile at all); the app lets the user flip them before solving
+ * (see [rackStrings] and [Detection.withRack]).
+ */
+data class RackSlot(
+    val state: RackSlotState,
+    /** Valid when state == LETTER. */
+    val letter: Char = ' ',
+    /** Classifier probability when state == LETTER, else 0. */
+    val confidence: Float = 0f,
+)
+
+/**
+ * Reads the seven slots of a user-framed rack rectangle. A rack
+ * always has seven slots, each in one of three states, and the
+ * reader keeps them distinct:
+ *   - LETTER: a letter tile, read with the same classifier front-end
+ *     as board tiles;
+ *   - BLANK: a tile is present but nothing is printed on it — the
+ *     solver's blank wildcard;
+ *   - EMPTY: no tile in the slot.
+ * So a rack with fewer than seven tiles reads as exactly the tiles
+ * it has, never padded with inventions.
+ */
+private fun readRackSlotsF(f: FImage, rect: IntRect): List<RackSlot> {
+    val slotW = (rect.right - rect.left) / 7.0
+    val slotH = (rect.bottom - rect.top).toDouble()
+    val out = ArrayList<RackSlot>(7)
+    for (i in 0 until 7) {
+        val x0 = rect.left + slotW * i
+        val x1 = rect.left + slotW * (i + 1)
+        // Inset more vertically than horizontally: a loosely framed
+        // rack includes the tiles' top/bottom shadows (and whatever
+        // bar sits under the rack), whose ink band can out-compete
+        // the letter as the crop's largest component.
+        val crop = cropRect(
+            f,
+            (x0 + slotW * 0.10).toInt(), (rect.top + slotH * 0.14).toInt(),
+            (x1 - slotW * 0.10).toInt(), (rect.bottom - slotH * 0.14).toInt(),
+        )
+        if (!slotHasTile(crop)) {
+            out.add(RackSlot(RackSlotState.EMPTY))
+            continue
+        }
+        val lr = readLetter(crop)
+        if (lr.ok) {
+            out.add(RackSlot(RackSlotState.LETTER, lr.letter, lr.score))
+        } else {
+            // Tile present but nothing printed on it: a blank.
+            out.add(RackSlot(RackSlotState.BLANK))
+        }
+    }
+    return out
+}
+
+/** Public slot read for the app's rack-confirmation step (issue #50). */
+fun readFramedRack(img: RasterImage, rackRect: IntRect): List<RackSlot> {
+    if (img.width <= 0 || img.height <= 0 ||
+        rackRect.right <= rackRect.left || rackRect.bottom <= rackRect.top
+    ) {
+        return List(7) { RackSlot(RackSlotState.EMPTY) }
+    }
+    return readRackSlotsF(toFloat(img), rackRect)
+}
+
+/**
+ * The (solver rack, display rack) for a slot list: LETTER contributes
+ * its letter to both, BLANK contributes '?' to both (the solver's
+ * wildcard), EMPTY contributes only a '·' to the display.
+ */
+fun rackStrings(slots: List<RackSlot>): Pair<String, String> {
+    val rack = StringBuilder()
+    val display = StringBuilder()
+    for (s in slots) {
+        when (s.state) {
+            RackSlotState.LETTER -> {
+                rack.append(s.letter)
+                display.append(s.letter)
+            }
+            RackSlotState.BLANK -> {
+                rack.append('?')
+                display.append('?')
+            }
+            RackSlotState.EMPTY -> display.append('·')
+        }
+    }
+    return rack.toString() to display.toString()
+}
+
+private fun readRackSlots(f: FImage, rect: IntRect): Triple<String, String, List<Float>> {
+    val slots = readRackSlotsF(f, rect)
+    val (rack, display) = rackStrings(slots)
+    return Triple(rack, display, slots.map { it.confidence })
+}
+
+/**
+ * A copy of this detection with the rack replaced — how the app
+ * applies the user's confirmed slot states (issue #50) after the
+ * rack-confirmation step.
+ */
+fun Detection.withRack(rack: String, rackDisplay: String): Detection = copy(
+    rack = rack,
+    rackDisplay = rackDisplay,
+    rackConfidence = List(rackDisplay.length) { i ->
+        if (i < rackConfidence.size) rackConfidence[i] else 0f
+    },
+)
+
+/** Runs the full automatic detection pipeline on a decoded image. */
+fun detectBoard(img: RasterImage): Detection {
+    if (img.width <= 0 || img.height <= 0) return Detection()
+    val f = toFloat(img)
+    val gr = computeGradients(f)
+    val fit = findBoard(gr)
+    if (!fit.ok) return Detection()
+    val n = fit.cols.n
+    val pv = profileX(gr, fit.rows.first.toInt(), (fit.rows.first + fit.rows.pitch * n).toInt())
+    val ph = profileY(gr, fit.cols.first.toInt(), (fit.cols.first + fit.cols.pitch * n).toInt())
+    val px = refineLines(pv, fit.cols)
+    val py = refineLines(ph, fit.rows)
+    val cells = classifyCells(f, px, py, n, fillFromFingerprint = true)
+    return assembleDetection(px, py, n, fit.score, cells, readAutoRack(f, px, py, n))
+}
+
+/**
+ * Manual-framing detection (issue #50): the board grid is the given
+ * [boardRect] divided evenly by [size] — the find/count stages do not
+ * run at all. (No line snapping: the grid is exactly the user's
+ * rectangle divided by the size, and the framing UI's live grid
+ * lines show precisely these lines, so what the user aligns is what
+ * gets read.) Per-cell bonuses and tile letters are read exactly as in the
+ * automatic pipeline; the rack is read from [rackRect] as seven
+ * slots, or reported empty when [rackRect] is null (the user said
+ * there is no rack). A known-layout fingerprint may still match as a
+ * cross-check (Detection.fingerprintUsed/Name) but fills and
+ * overrides nothing. Returns a failed Detection for an unusable
+ * rectangle or size.
+ */
+fun detectFramed(
+    img: RasterImage,
+    boardRect: IntRect,
+    size: Int,
+    rackRect: IntRect?,
+): Detection {
+    if (img.width <= 0 || img.height <= 0) return Detection()
+    if (size < 5 || size > 25) return Detection()
+    val w = boardRect.right - boardRect.left
+    val h = boardRect.bottom - boardRect.top
+    if (w < size * 8 || h < size * 8) return Detection()
+    if (boardRect.left < 0 || boardRect.top < 0 ||
+        boardRect.right > img.width || boardRect.bottom > img.height
+    ) {
+        return Detection()
+    }
+    if (rackRect != null &&
+        (rackRect.right <= rackRect.left || rackRect.bottom <= rackRect.top)
+    ) {
+        return Detection()
+    }
+    val f = toFloat(img)
+    val px = DoubleArray(size + 1) { boardRect.left + w.toDouble() * it / size }
+    val py = DoubleArray(size + 1) { boardRect.top + h.toDouble() * it / size }
+    val cells = classifyCells(f, px, py, size, fillFromFingerprint = false)
+    val rack = if (rackRect != null) {
+        readRackSlots(f, rackRect)
+    } else {
+        Triple("", "", emptyList())
+    }
+    return assembleDetection(px, py, size, 0.0, cells, rack)
 }

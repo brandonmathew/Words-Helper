@@ -3,6 +3,7 @@ package com.makoallc.wordshelper.app
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.media.projection.MediaProjectionManager
@@ -25,23 +26,39 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.makoallc.wordshelper.core.Analysis
 import com.makoallc.wordshelper.core.AnalysisStatus
+import com.makoallc.wordshelper.core.Detection
+import com.makoallc.wordshelper.core.IntRect
 import com.makoallc.wordshelper.core.Move
+import com.makoallc.wordshelper.core.RackSlot
+import com.makoallc.wordshelper.core.RackSlotState
 import com.makoallc.wordshelper.core.RasterImage
-import com.makoallc.wordshelper.core.analyzeImage
+import com.makoallc.wordshelper.core.analyzeFramed
+import com.makoallc.wordshelper.core.analyzeFramedDetection
+import com.makoallc.wordshelper.core.detectFramed
+import com.makoallc.wordshelper.core.rackStrings
+import com.makoallc.wordshelper.core.readFramedRack
+import com.makoallc.wordshelper.core.withRack
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Start screen: app identity, version, update channel and the updater,
- * the Stage 2 screenshot flow (pick a screenshot; the board, rack and
- * best move are shown on the image), and the Stage 3/4 live capture
- * controls (Start/Stop/Rescan for CaptureService).
+ * the screenshot flow (pick a screenshot, frame the board and rack by
+ * hand — issue #50 — then the read and best move are shown on the
+ * image), and the live capture controls (Start/Stop/Frame/Rescan for
+ * CaptureService).
  */
 class MainActivity : ComponentActivity() {
 
-    private companion object {
+    companion object {
         /** Intent extra for the debuggable-builds-only crash trigger. */
         const val TEST_CRASH_EXTRA = "com.makoallc.wordshelper.TEST_CRASH"
+
+        /** Intent extra: open the framing UI over the capture service's pending still. */
+        const val EXTRA_OPEN_FRAMING = "com.makoallc.wordshelper.OPEN_FRAMING"
     }
 
     private lateinit var statusText: TextView
@@ -51,7 +68,29 @@ class MainActivity : ComponentActivity() {
     private lateinit var shotImage: ImageView
     private lateinit var overlay: BoardOverlayView
     private lateinit var resultText: TextView
+    private lateinit var shotFrame: FrameLayout
     private var pendingApk: File? = null
+
+    // ---- manual framing (issue #50) ----
+    private lateinit var frameView: BoardFrameView
+    private lateinit var frameControls: LinearLayout
+    private lateinit var frameHint: TextView
+    private lateinit var frameSizeGroup: RadioGroup
+    private lateinit var frameConfirmButton: Button
+    private lateinit var frameNoRackButton: Button
+    private var framingBitmap: Bitmap? = null
+    private var framingImage: RasterImage? = null
+    private var framingLive = false
+    private var framingBoardStage = true
+    private var chosenBoardRect: IntRect? = null
+    private var chosenBoardSize = 11
+
+    // ---- rack slot confirmation (issue #50) ----
+    private lateinit var rackConfirmControls: LinearLayout
+    private lateinit var rackStrip: LinearLayout
+    private var pendingSlots: MutableList<RackSlot>? = null
+    private var pendingDetection: Detection? = null
+    private var pendingRackRect: IntRect? = null
 
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
@@ -152,6 +191,7 @@ class MainActivity : ComponentActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, shotHeight,
             )
         }
+        shotFrame = frame
         shotImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = FrameLayout.LayoutParams(
@@ -165,9 +205,95 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
         }
+        frameView = BoardFrameView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            visibility = View.GONE
+        }
         frame.addView(shotImage)
         frame.addView(overlay)
+        frame.addView(frameView)
         column.addView(frame)
+
+        // ---- manual framing controls (issue #50) ----
+        frameControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+        }
+        frameHint = TextView(this).apply {
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 4)
+        }
+        frameControls.addView(frameHint)
+        frameSizeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val size11 = RadioButton(this).apply {
+            text = "11 × 11 — Words With Friends"
+            id = 11
+        }
+        val size15 = RadioButton(this).apply {
+            text = "15 × 15 — Scrabble"
+            id = 15
+        }
+        frameSizeGroup.addView(size11)
+        frameSizeGroup.addView(size15)
+        frameSizeGroup.setOnCheckedChangeListener { _, checkedId ->
+            if (framingBoardStage && (checkedId == 11 || checkedId == 15)) {
+                chosenBoardSize = checkedId
+                frameView.gridSize = checkedId
+            }
+        }
+        frameControls.addView(frameSizeGroup)
+        val frameButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val frameCancelButton = Button(this).apply {
+            text = "Cancel"
+            setOnClickListener { cancelFraming() }
+        }
+        frameNoRackButton = Button(this).apply {
+            text = "No rack"
+            visibility = View.GONE
+            setOnClickListener { finishFraming(null) }
+        }
+        frameConfirmButton = Button(this).apply {
+            text = "Confirm board frame"
+            setOnClickListener { onFrameConfirm() }
+        }
+        frameButtons.addView(frameCancelButton)
+        frameButtons.addView(frameNoRackButton)
+        frameButtons.addView(frameConfirmButton)
+        frameControls.addView(frameButtons)
+        column.addView(frameControls)
+
+        // ---- rack slot confirmation controls (issue #50) ----
+        rackConfirmControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+        }
+        rackConfirmControls.addView(TextView(this).apply {
+            text = "Check the rack slots. A slot with no letter: mark it " +
+                "Empty if it holds no tile, or Wild card if it holds a blank tile."
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 4)
+        })
+        rackStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        rackConfirmControls.addView(rackStrip)
+        val rackSolveButton = Button(this).apply {
+            text = "Solve with this rack"
+            setOnClickListener { onRackConfirmSolve() }
+        }
+        rackConfirmControls.addView(rackSolveButton)
+        column.addView(rackConfirmControls)
 
         resultText = TextView(this).apply {
             text = ""
@@ -186,10 +312,21 @@ class MainActivity : ComponentActivity() {
         column.addView(statusText)
         val startBtn = Button(this).apply { text = "Start live capture" }
         val stopBtn = Button(this).apply { text = "Stop" }
+        val frameBtn = Button(this).apply { text = "Frame board / Reframe" }
         val rescanBtn = Button(this).apply { text = "Rescan" }
         startBtn.setOnClickListener { startLiveCapture() }
         stopBtn.setOnClickListener {
             startService(CaptureService.stopIntent(this))
+        }
+        frameBtn.setOnClickListener {
+            if (CaptureService.running) {
+                statusText.text = "Requesting a frame… if the still shows this app " +
+                    "instead of your game, switch to the game and tap \"Frame board\" " +
+                    "in the Words Helper notification instead."
+                startService(CaptureService.frameRequestIntent(this, openActivity = false))
+            } else {
+                statusText.text = "Live capture is off — start it first, then frame the board."
+            }
         }
         rescanBtn.setOnClickListener {
             if (CaptureService.running) {
@@ -200,6 +337,7 @@ class MainActivity : ComponentActivity() {
         }
         column.addView(startBtn)
         column.addView(stopBtn)
+        column.addView(frameBtn)
         column.addView(rescanBtn)
 
         updateText = TextView(this).apply {
@@ -237,7 +375,7 @@ class MainActivity : ComponentActivity() {
 
     private fun analyzeScreenshot(uri: Uri) {
         analyzeButton.isEnabled = false
-        resultText.text = "Analyzing…"
+        resultText.text = "Loading…"
         overlay.clear()
         worker.execute {
             val outcome = try {
@@ -246,9 +384,7 @@ class MainActivity : ComponentActivity() {
                 } ?: throw IllegalStateException("could not decode the image")
                 val px = IntArray(bitmap.width * bitmap.height)
                 bitmap.getPixels(px, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                val image = RasterImage(bitmap.width, bitmap.height, px)
-                val analysis = analyzeImage(image, Dictionaries.load(this))
-                Triple(bitmap, image, analysis)
+                Pair(bitmap, RasterImage(bitmap.width, bitmap.height, px))
             } catch (e: Exception) {
                 null
             }
@@ -258,13 +394,291 @@ class MainActivity : ComponentActivity() {
                     resultText.text = "That file could not be loaded as an image."
                     return@runOnUiThread
                 }
-                val (bitmap, image, analysis) = outcome
+                val (bitmap, image) = outcome
+                shotImage.setImageBitmap(bitmap)
+                resultText.text = ""
+                enterFraming(bitmap, image, live = false)
+            }
+        }
+    }
+
+    // ---- manual framing flow (issue #50) ----
+
+    private fun savedBoardSize(): Int =
+        if (prefs.getInt("board_size", 11) == 15) 15 else 11
+
+    /** A sensible starting frame: centred, most of the image width. */
+    private fun defaultBoardRect(w: Int, h: Int): IntRect {
+        val side = if (h > w) {
+            min(w * 0.93, h * 0.72)
+        } else {
+            min(w, h) * 0.8
+        }
+        val left = (w - side) / 2
+        val top = if (h > w) min(h * 0.28, h - side) else (h - side) / 2
+        return IntRect(
+            left.roundToInt(), top.roundToInt(),
+            (left + side).roundToInt(), (top + side).roundToInt(),
+        )
+    }
+
+    /** A sensible starting rack frame: just under the framed board. */
+    private fun defaultRackRect(board: IntRect, w: Int, h: Int): IntRect {
+        val boardH = (board.bottom - board.top).toDouble()
+        val rackH = max(36.0, boardH * 0.16)
+        var top = board.bottom + boardH * 0.09
+        if (top + rackH > h) top = h - rackH
+        if (top < 0) top = 0.0
+        return IntRect(board.left, top.roundToInt(), board.right, (top + rackH).roundToInt())
+    }
+
+    private fun enterFraming(bitmap: Bitmap, image: RasterImage, live: Boolean) {
+        framingBitmap = bitmap
+        framingImage = image
+        framingLive = live
+        framingBoardStage = true
+        chosenBoardSize = savedBoardSize()
+        shotFrame.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.62).toInt(),
+        )
+        shotImage.visibility = View.GONE
+        overlay.visibility = View.GONE
+        frameView.visibility = View.VISIBLE
+        frameControls.visibility = View.VISIBLE
+        rackConfirmControls.visibility = View.GONE
+        frameView.mode = BoardFrameView.Mode.BOARD
+        frameView.gridSize = chosenBoardSize
+        frameSizeGroup.visibility = View.VISIBLE
+        frameSizeGroup.check(chosenBoardSize)
+        frameNoRackButton.visibility = View.GONE
+        frameConfirmButton.text = "Confirm board frame"
+        frameHint.text = "Frame the board: drag inside to move it, drag the " +
+            "handles to resize, until the grid lines sit exactly on the cells."
+        frameView.setImage(bitmap, defaultBoardRect(image.width, image.height))
+    }
+
+    private fun onFrameConfirm() {
+        val image = framingImage ?: return
+        if (framingBoardStage) {
+            chosenBoardRect = frameView.getRect()
+            prefs.edit().putInt("board_size", chosenBoardSize).apply()
+            framingBoardStage = false
+            frameView.mode = BoardFrameView.Mode.RACK
+            frameSizeGroup.visibility = View.GONE
+            frameNoRackButton.visibility = View.VISIBLE
+            frameConfirmButton.text = "Confirm rack frame"
+            frameHint.text = "Frame the rack: the frame is split into the rack's " +
+                "7 slots. If this screen shows no rack, tap \"No rack\"."
+            frameView.setRect(defaultRackRect(chosenBoardRect!!, image.width, image.height))
+        } else {
+            finishFraming(frameView.getRect())
+        }
+    }
+
+    private fun cancelFraming() {
+        exitFramingUi()
+        if (!framingLive) {
+            shotImage.visibility = View.VISIBLE
+            overlay.visibility = View.VISIBLE
+        }
+        resultText.text = "Framing cancelled."
+    }
+
+    private fun exitFramingUi() {
+        frameView.visibility = View.GONE
+        frameControls.visibility = View.GONE
+        rackConfirmControls.visibility = View.GONE
+        shotFrame.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.45).toInt(),
+        )
+        pendingSlots = null
+        pendingDetection = null
+        pendingRackRect = null
+    }
+
+    /**
+     * Both framing steps are done ([rackRect] null = the user chose
+     * "No rack"). With a rack, the read slots are confirmed first
+     * (letters are taken as read; blank/empty guesses can be flipped)
+     * unless every slot read as a letter.
+     */
+    private fun finishFraming(rackRect: IntRect?) {
+        val image = framingImage ?: return
+        val boardRect = chosenBoardRect ?: return
+        val live = framingLive
+        frameControls.visibility = View.GONE
+        if (rackRect == null) {
+            exitFramingUi()
+            if (live) {
+                sendSessionFrame(boardRect, null, null, null)
+            } else {
+                solveScreenshot(boardRect, null, null)
+            }
+            return
+        }
+        resultText.text = "Reading the rack…"
+        worker.execute {
+            val det = detectFramed(
+                image, boardRect, chosenBoardSize, rackRect,
+            )
+            val slots = readFramedRack(image, rackRect)
+            runOnUiThread {
+                if (!det.ok) {
+                    exitFramingUi()
+                    resultText.text = "The framed board area could not be read — try framing it again."
+                    return@runOnUiThread
+                }
+                if (slots.all { it.state == RackSlotState.LETTER }) {
+                    exitFramingUi()
+                    if (live) {
+                        sendSessionFrame(boardRect, rackRect, null, null)
+                    } else {
+                        solveScreenshot(boardRect, rackRect, det)
+                    }
+                } else {
+                    pendingSlots = slots.toMutableList()
+                    pendingDetection = det
+                    pendingRackRect = rackRect
+                    resultText.text = ""
+                    renderRackStrip()
+                    rackConfirmControls.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    /** Renders the 7-slot confirmation strip from [pendingSlots]. */
+    private fun renderRackStrip() {
+        val slots = pendingSlots ?: return
+        rackStrip.removeAllViews()
+        slots.forEachIndexed { i, slot ->
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
+            }
+            val label = TextView(this).apply {
+                textSize = 24f
+                gravity = Gravity.CENTER
+                typeface = Typeface.MONOSPACE
+                text = when (slot.state) {
+                    RackSlotState.LETTER -> slot.letter.toString()
+                    RackSlotState.BLANK -> "?"
+                    RackSlotState.EMPTY -> "·"
+                }
+            }
+            col.addView(label)
+            if (slot.state != RackSlotState.LETTER) {
+                val emptyBtn = Button(this).apply {
+                    text = "Empty"
+                    textSize = 11f
+                    setOnClickListener {
+                        pendingSlots?.set(i, RackSlot(
+                            RackSlotState.EMPTY,
+                        ))
+                        renderRackStrip()
+                    }
+                }
+                val wildBtn = Button(this).apply {
+                    text = "Wild card"
+                    textSize = 11f
+                    setOnClickListener {
+                        pendingSlots?.set(i, RackSlot(
+                            RackSlotState.BLANK,
+                        ))
+                        renderRackStrip()
+                    }
+                }
+                val selectedColor = android.graphics.Color.rgb(255, 193, 7)
+                if (slot.state == RackSlotState.EMPTY) {
+                    emptyBtn.setBackgroundColor(selectedColor)
+                } else {
+                    wildBtn.setBackgroundColor(selectedColor)
+                }
+                col.addView(emptyBtn)
+                col.addView(wildBtn)
+            }
+            rackStrip.addView(col)
+        }
+    }
+
+    /** The user confirmed the slot states: solve with exactly those. */
+    private fun onRackConfirmSolve() {
+        val slots = pendingSlots ?: return
+        val det = pendingDetection ?: return
+        val boardRect = chosenBoardRect ?: return
+        val rackRect = pendingRackRect
+        val live = framingLive
+        val (rack, display) = rackStrings(slots)
+        val confirmed = det.withRack(rack, display)
+        exitFramingUi()
+        if (live) {
+            sendSessionFrame(boardRect, rackRect, rack, display)
+        } else {
+            solveScreenshot(boardRect, rackRect, confirmed)
+        }
+    }
+
+    /** Hands the framed session to the capture service (live flow). */
+    private fun sendSessionFrame(
+        boardRect: IntRect,
+        rackRect: IntRect?,
+        confirmedRack: String?,
+        confirmedRackDisplay: String?,
+    ) {
+        val image = framingImage ?: return
+        startService(
+            CaptureService.setFrameIntent(
+                this, boardRect, chosenBoardSize, rackRect,
+                image.width, image.height, confirmedRack, confirmedRackDisplay,
+            ),
+        )
+        statusText.text = "Board framed — live capture is watching the framed board."
+    }
+
+    /** Runs the framed analysis for the screenshot flow and shows it. */
+    private fun solveScreenshot(boardRect: IntRect, rackRect: IntRect?, precomputed: Detection?) {
+        val image = framingImage ?: return
+        val bitmap = framingBitmap ?: return
+        resultText.text = "Analyzing…"
+        worker.execute {
+            val analysis = if (precomputed != null) {
+                analyzeFramedDetection(
+                    precomputed, chosenBoardSize, rackRect != null, Dictionaries.load(this),
+                )
+            } else {
+                analyzeFramed(image, boardRect, chosenBoardSize, rackRect, Dictionaries.load(this))
+            }
+            runOnUiThread {
+                shotImage.visibility = View.VISIBLE
+                overlay.visibility = View.VISIBLE
                 shotImage.setImageBitmap(bitmap)
                 val det = analysis.detection
                 overlay.show(image.width, image.height, if (det.ok) det else null, analysis.move)
                 resultText.text = describe(analysis)
             }
         }
+    }
+
+    /** Opens framing over the capture service's pending still, if any. */
+    private fun consumeFramingFrame() {
+        if (frameView.visibility == View.VISIBLE) return
+        val frame = CaptureService.pendingFramingFrame ?: return
+        CaptureService.pendingFramingFrame = null
+        val bitmap = Bitmap.createBitmap(
+            frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888,
+        )
+        enterFraming(bitmap, frame, live = true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeFramingFrame()
     }
 
     private fun describe(a: Analysis): String {
@@ -276,7 +690,11 @@ class MainActivity : ComponentActivity() {
             sb.append("\n\nGame: ").append(profile?.name ?: "?")
             if (profile != null) {
                 sb.append(
-                    if (profile.assumed) " (assumed from board size)" else " (layout matched)",
+                    when {
+                        profile.assumed -> " (assumed from board size)"
+                        det.fingerprintUsed -> " (layout matched)"
+                        else -> " (from the board size you picked)"
+                    },
                 )
             }
             sb.append("\nDictionary: ").append(a.dictionaryName)
@@ -308,11 +726,16 @@ class MainActivity : ComponentActivity() {
         CaptureService.statusListener = { text ->
             runOnUiThread { statusText.text = text }
         }
+        CaptureService.framingListener = {
+            runOnUiThread { consumeFramingFrame() }
+        }
         statusText.text = CaptureService.lastStatus
+        consumeFramingFrame()
     }
 
     override fun onPause() {
         CaptureService.statusListener = null
+        CaptureService.framingListener = null
         super.onPause()
     }
 
