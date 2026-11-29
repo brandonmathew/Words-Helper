@@ -164,6 +164,9 @@ class MainActivity : ComponentActivity() {
 
         // If the previous run crashed, offer its saved report (issue #45).
         CrashReportUi.addSectionIfCrashed(this, column)
+        // If a live framed read saved its diagnostic bundle, offer
+        // it the same way (issue #66).
+        LiveDiagnosticUi.addSectionIfSaved(this, column)
         column.addView(TextView(this).apply {
             text = "Update channel"
             textSize = 16f

@@ -28,6 +28,25 @@ class WordsHelperApp : Application() {
             CrashReportStore(File(instance.filesDir, "crashes"))
         }
 
+        /** The store the live-read diagnostic writes (issue #66). */
+        val liveDiagnosticStore: LiveDiagnosticStore by lazy {
+            LiveDiagnosticStore(File(instance.filesDir, "diagnostics"))
+        }
+
+        /** e.g. "1.0.0-beta.26 (code 85)". */
+        @Suppress("DEPRECATION") // versionCode: fine on minSdk 26; longVersionCode needs 28
+        fun versionLabel(): String {
+            val info = instance.packageManager.getPackageInfo(instance.packageName, 0)
+            return "${info.versionName} (code ${info.versionCode})"
+        }
+
+        /** e.g. "samsung SM-S938B". */
+        fun deviceLabel(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+        /** e.g. "Android 15 (SDK 35)". */
+        fun androidLabel(): String =
+            "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+
         /**
          * Installs the crash handler with this app's identity strings.
          * Called from [WordsHelperApp.onCreate] and again from
@@ -35,14 +54,10 @@ class WordsHelperApp : Application() {
          * if component startup order ever changes; installing is
          * idempotent, so later calls are no-ops.
          */
-        @Suppress("DEPRECATION") // versionCode: fine on minSdk 26; longVersionCode needs 28
         fun installCrashHandler() {
-            val app = instance
-            val info = app.packageManager.getPackageInfo(app.packageName, 0)
-            val version = "${info.versionName} (code ${info.versionCode})"
-            val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
-            val android = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
-            CrashHandler.install(crashStore, version, device, android) {
+            CrashHandler.install(
+                crashStore, versionLabel(), deviceLabel(), androidLabel(),
+            ) {
                 AppState.contextLine()
             }
         }
