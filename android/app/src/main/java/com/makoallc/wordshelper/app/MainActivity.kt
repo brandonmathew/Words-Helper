@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var statusText: TextView
     private lateinit var updateText: TextView
     private lateinit var installButton: Button
+    private lateinit var frameButton: Button
     private lateinit var analyzeButton: Button
     private lateinit var shotImage: ImageView
     private lateinit var overlay: BoardOverlayView
@@ -326,7 +327,12 @@ class MainActivity : ComponentActivity() {
         column.addView(statusText)
         val startBtn = Button(this).apply { text = "Start live capture" }
         val stopBtn = Button(this).apply { text = "Stop" }
-        val frameBtn = Button(this).apply { text = "Frame board / Reframe" }
+        // Shown only while framing is needed (issue #57): live
+        // capture running with no frame set, or a set frame that
+        // stopped reading as a board. The service owns the state
+        // (CaptureService.frameNeeded); onResume keeps this in sync.
+        frameButton = Button(this).apply { text = "Frame board / Reframe" }
+        val frameBtn = frameButton
         val rescanBtn = Button(this).apply { text = "Rescan" }
         startBtn.setOnClickListener { startLiveCapture() }
         stopBtn.setOnClickListener {
@@ -702,11 +708,21 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { statusText.text = text }
         }
         statusText.text = CaptureService.lastStatus
+        CaptureService.frameButtonListener = { show ->
+            runOnUiThread { applyFrameButtonVisibility(show) }
+        }
+        applyFrameButtonVisibility(CaptureService.frameNeeded)
     }
 
     override fun onPause() {
         CaptureService.statusListener = null
+        CaptureService.frameButtonListener = null
         super.onPause()
+    }
+
+    /** The Frame board button follows the service's one rule (issue #57). */
+    private fun applyFrameButtonVisibility(show: Boolean) {
+        frameButton.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     /**

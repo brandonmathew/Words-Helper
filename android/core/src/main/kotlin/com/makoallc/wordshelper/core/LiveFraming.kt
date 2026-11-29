@@ -3,9 +3,12 @@ package com.makoallc.wordshelper.core
 import kotlin.math.abs
 
 /**
- * Live-framing support (issue #54): screen-settle signatures for the
- * automatic framing trigger, and the "does the framed region still
- * read as a board" judgement behind the automatic reframe offer.
+ * Live-framing support (issues #54/#57): screen-settle signatures
+ * for the settled-screen checks, and the "does the framed region
+ * still read as a board" judgement. Since issue #57 that judgement
+ * no longer opens anything by itself: it marks the frame stale so
+ * solving goes quiet and the Frame board button reappears as the
+ * prompt — framing itself starts only on the user's tap.
  */
 
 /** Coarse luminance fingerprint: an 8x8 grid of block averages, 0-255. */
@@ -77,8 +80,10 @@ fun boardReadsAsBoard(det: Detection): Boolean =
 /**
  * Counts consecutive settled reads that no longer read as a board
  * and fires ONCE per streak when the count reaches [threshold] —
- * the signal to offer framing again because the game view has
- * moved or a different screen is showing. Any readable read resets
+ * the signal that the frame has gone stale because the game view
+ * has moved or a different screen is showing: solving goes quiet
+ * and the Frame board button reappears (issue #57; it does NOT
+ * open the framing overlay by itself). Any readable read resets
  * the streak. Conservative by design: a single bad read (a hand
  * over the screen, a transient popup) never fires it.
  */
