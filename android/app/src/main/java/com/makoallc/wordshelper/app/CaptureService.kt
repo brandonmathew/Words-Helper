@@ -981,6 +981,14 @@ class CaptureService : Service() {
                 framingOriginY = lastFramingOriginY,
                 framingViewWidth = lastFramingViewW,
                 framingViewHeight = lastFramingViewH,
+                // The suggestion overlay's freshest measured origin
+                // (issue #70): the value its drawing compensates by,
+                // recorded so a bundle shows which window placement
+                // the drawing believed in.
+                suggestionOriginX = overlayView?.measuredOrigin()?.get(0),
+                suggestionOriginY = overlayView?.measuredOrigin()?.get(1),
+                suggestionViewWidth = overlayView?.width,
+                suggestionViewHeight = overlayView?.height,
             ).format()
             val full = Bitmap.createBitmap(
                 frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888,
