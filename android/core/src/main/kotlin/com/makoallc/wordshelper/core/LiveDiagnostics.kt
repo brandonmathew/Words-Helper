@@ -155,11 +155,22 @@ data class LiveReadDiagnostic(
     val slots: List<RackSlotDiagnostic>,
     /** Plane facts for the same frame, or null when unavailable. */
     val plane: CapturePlaneFacts?,
+    /**
+     * The framing overlay's measured on-screen origin at Confirm
+     * (issue #68): the rects above are display coordinates, and
+     * the overlay view's own coordinates are offset by this
+     * origin. Null when the build/session did not record it.
+     */
+    val framingOriginX: Int? = null,
+    val framingOriginY: Int? = null,
+    /** The framing overlay view's size at Confirm, when recorded. */
+    val framingViewWidth: Int? = null,
+    val framingViewHeight: Int? = null,
 ) {
     /** The plain-text report saved in the bundle and shown to the user. */
     fun format(): String = buildString {
         append("Words Helper live-read diagnostic (issue #66)\n")
-        append("Measurement only: this build changes no detection behaviour.\n")
+        append("Saved on every live framed read: the pixels and numbers the read decided from.\n")
         append("When: ").append(Instant.ofEpochMilli(timestampMillis).toString())
         append(" (").append(timestampMillis).append(")\n")
         append("App: ").append(appVersion).append('\n')
@@ -171,6 +182,16 @@ data class LiveReadDiagnostic(
         append("Board rect: ").append(fmtRect(boardRect)).append("  size ")
         append(boardSize).append('\n')
         append("Rack rect: ").append(fmtRect(rackRect)).append('\n')
+        if (framingOriginX != null && framingOriginY != null) {
+            append("Framing overlay origin on screen: (")
+            append(framingOriginX).append(", ").append(framingOriginY).append(")")
+            if (framingViewWidth != null && framingViewHeight != null) {
+                append(", view ").append(framingViewWidth)
+                append(" x ").append(framingViewHeight)
+            }
+            append(" — the rects above are display coordinates; the overlay")
+            append(" view's own coordinates are offset by this origin (issue #68)\n")
+        }
         append('\n')
         val det = detection
         val tiles = det.board.sumOf { row -> row.count { it != '.' } }

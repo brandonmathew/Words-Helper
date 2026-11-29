@@ -28,6 +28,26 @@ fun defaultRackRect(board: IntRect, displayHeight: Int): IntRect {
 }
 
 /**
+ * This rectangle shifted by ([dx], [dy]) — the whole of the
+ * conversion between the framing overlay's VIEW coordinates and
+ * the capture/display coordinates everything outside the view
+ * uses (issue #68). The overlay window's on-screen origin is NOT
+ * the display's origin on Brandon's S25: measured from the
+ * issue #66 diagnostic bundle, the frames as drawn sat at the
+ * stored rects + (0, ~102) — the window's top is inset by the
+ * status-bar/cutout strip despite FLAG_LAYOUT_IN_SCREEN — while
+ * horizontally the two spaces agree exactly. The user places the
+ * frames by eye in view space, so a rect the view reports must be
+ * shifted by the view's measured on-screen origin before it can
+ * be applied to a capture frame, and a stored rect must be
+ * shifted back before the view draws it. On a device whose
+ * overlay window does sit at the display origin the shift is
+ * (0, 0) and the conversion is the identity.
+ */
+fun IntRect.shifted(dx: Int, dy: Int): IntRect =
+    IntRect(left + dx, top + dy, right + dx, bottom + dy)
+
+/**
  * Live-framing support (issues #54/#57): screen-settle signatures
  * for the settled-screen checks, and the "does the framed region
  * still read as a board" judgement. Since issue #57 that judgement
