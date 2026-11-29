@@ -166,6 +166,18 @@ data class LiveReadDiagnostic(
     /** The framing overlay view's size at Confirm, when recorded. */
     val framingViewWidth: Int? = null,
     val framingViewHeight: Int? = null,
+    /**
+     * The suggestion overlay's measured on-screen origin (issue
+     * #70): the drawing compensates by the value it measures at
+     * draw time, and this records the freshest value the service
+     * held when the bundle was saved, so a bundle shows which
+     * placement the drawing believed in. Null when not recorded.
+     */
+    val suggestionOriginX: Int? = null,
+    val suggestionOriginY: Int? = null,
+    /** The suggestion overlay view's size, when recorded. */
+    val suggestionViewWidth: Int? = null,
+    val suggestionViewHeight: Int? = null,
 ) {
     /** The plain-text report saved in the bundle and shown to the user. */
     fun format(): String = buildString {
@@ -191,6 +203,16 @@ data class LiveReadDiagnostic(
             }
             append(" — the rects above are display coordinates; the overlay")
             append(" view's own coordinates are offset by this origin (issue #68)\n")
+        }
+        if (suggestionOriginX != null && suggestionOriginY != null) {
+            append("Suggestion overlay origin on screen: (")
+            append(suggestionOriginX).append(", ").append(suggestionOriginY).append(")")
+            if (suggestionViewWidth != null && suggestionViewHeight != null) {
+                append(", view ").append(suggestionViewWidth)
+                append(" x ").append(suggestionViewHeight)
+            }
+            append(" — the suggestion drawing compensates by the origin it")
+            append(" measures at draw time (issue #70)\n")
         }
         append('\n')
         val det = detection

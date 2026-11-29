@@ -30,6 +30,15 @@ import com.makoallc.wordshelper.core.imageToScreen
  * too low. [onDraw] translates the canvas by the measured origin;
  * on a device whose window sits at the display origin the
  * translation is zero.
+ *
+ * The origin is measured fresh in [onDraw], at the moment of use
+ * (issue #70): a window can be repositioned by a pure move — same
+ * size, new position — with no new layout pass, so a value cached
+ * in [onLayout] can be stale by draw time. Beta.27 cached it and
+ * the highlight landed one cell too high on the S25: the cached
+ * (0, 103) was applied after the window had settled at the display
+ * origin. The framing overlay defends against the same staleness
+ * by re-measuring at Confirm; this view re-measures every draw.
  */
 class LiveOverlayView(context: Context) : View(context) {
 
@@ -43,6 +52,9 @@ class LiveOverlayView(context: Context) : View(context) {
     /** This view's on-screen origin (issue #68): display = view + origin. */
     private var originX = 0
     private var originY = 0
+
+    /** The measured on-screen origin, for the live-read diagnostic. */
+    fun measuredOrigin(): IntArray = intArrayOf(originX, originY)
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
@@ -107,6 +119,16 @@ class LiveOverlayView(context: Context) : View(context) {
         super.onDraw(canvas)
         val det = detection ?: return
         if (!det.ok || frameWidth <= 0 || frameHeight <= 0) return
+        // Measure the origin NOW, at the moment of use (issue #70):
+        // the window may have been repositioned by a pure move
+        // since the last layout, which leaves a cached onLayout
+        // value stale — beta.27's highlight sat one cell too high
+        // that way. A fresh measurement here always matches the
+        // placement this draw actually lands on.
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        originX = loc[0]
+        originY = loc[1]
         canvas.save()
         // Drawing coordinates are display coordinates; the canvas
         // is in view coordinates, offset by the window's origin.
