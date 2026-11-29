@@ -1,7 +1,8 @@
 # Words Helper — Android
 
 The Kotlin solver core (same contract as `shared/SPEC.md`), the
-offline board detector (Stage 2), and the app with the in-app updater.
+offline board detector (Stage 2), live capture with the overlay
+(Stage 3/4), and the app with the in-app updater.
 
 ## Layout
 
@@ -17,11 +18,14 @@ offline board detector (Stage 2), and the app with the in-app updater.
   real per-game dictionaries in `shared/dictionary/`.
 - `app/` — the Android app: start screen with version and update
   channel, the Stage 2 screenshot flow (pick a screenshot; the board,
-  rack and best move are shown on the image), Start/Stop placeholders
-  for live capture, and the updater (GitHub Releases check, in-app
-  download, SHA-256 verify, one-tap system install, Stable/Beta
-  channel). The per-game dictionaries ship inside the APK as assets,
-  copied from `shared/dictionary/` at build time.
+  rack and best move are shown on the image), live capture
+  (`CaptureService`: MediaProjection foreground service, settle-
+  triggered automatic solving, touch-through overlay with the move and
+  its score, Rescan; black capture frames are reported in plain words
+  in case a game blocks capture), and the updater (GitHub Releases
+  check, in-app download, SHA-256 verify, one-tap system install,
+  Stable/Beta channel). The per-game dictionaries ship inside the APK
+  as assets, copied from `shared/dictionary/` at build time.
 - `tools/gen_kotlin_data.py` — regenerates the detector's data tables
   (`GlyphTemplates.kt`, `KnownLayouts.kt`) from the Windows headers.
 
