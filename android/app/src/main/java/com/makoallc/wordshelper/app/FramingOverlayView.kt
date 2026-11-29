@@ -10,6 +10,7 @@ import android.view.View
 import com.makoallc.wordshelper.core.IntRect
 import com.makoallc.wordshelper.core.RackSlot
 import com.makoallc.wordshelper.core.RackSlotState
+import com.makoallc.wordshelper.core.defaultRackRect
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -55,10 +56,26 @@ class FramingOverlayView(context: Context) : View(context) {
     private var gridSize = 11
     private var activeBoard = true
 
+    /**
+     * Whether the user has taken charge of the rack frame (made it
+     * active or dragged it). Until then the rack frame is a
+     * starting guess that FOLLOWS the board frame: in issue #59
+     * the guess stayed anchored to the un-dragged default board
+     * while the user placed the board frame lower, and the rack
+     * frame ended up on the bar above the tiles.
+     */
+    private var rackTouched = false
+
     // ---- SLOTS stage state ----
     private val slotStates = MutableList(7) { RackSlot(RackSlotState.EMPTY) }
 
-    fun setup(board: IntRect, size: Int, rack: IntRect?, rackEnabled: Boolean) {
+    fun setup(
+        board: IntRect,
+        size: Int,
+        rack: IntRect?,
+        rackEnabled: Boolean,
+        rackPlaced: Boolean = false,
+    ) {
         boardRect.set(
             board.left.toFloat(), board.top.toFloat(),
             board.right.toFloat(), board.bottom.toFloat(),
@@ -72,7 +89,16 @@ class FramingOverlayView(context: Context) : View(context) {
         hasRack = rackEnabled
         gridSize = size
         activeBoard = true
+        rackTouched = rackPlaced
         stage = Stage.FRAME
+        invalidate()
+    }
+
+    /** Makes the rack frame the active one (issue #59's reframe bounce). */
+    fun activateRack() {
+        if (!hasRack) return
+        activeBoard = false
+        rackTouched = true
         invalidate()
     }
 
@@ -296,8 +322,16 @@ class FramingOverlayView(context: Context) : View(context) {
         )
         val boxes = slotBoxRects()
         slotTextPaint.textSize = dp(30f)
-        buttonTextPaint.textSize = dp(12f)
-        buttonActiveTextPaint.textSize = dp(12f)
+        // Fit the slot-button labels to their buttons: at the
+        // drawn size "Wild card" measured wider than a slot on
+        // Brandon's phone and the labels ran together (issue #59).
+        var labelSize = dp(12f)
+        buttonTextPaint.textSize = labelSize
+        val labelW = buttonTextPaint.measureText("Wild card")
+        val avail = boxes[0].width() - dp(6f)
+        if (labelW > avail) labelSize = labelSize * avail / labelW
+        buttonTextPaint.textSize = labelSize
+        buttonActiveTextPaint.textSize = labelSize
         for (i in 0 until 7) {
             val box = boxes[i]
             canvas.drawRoundRect(box, dp(8f), dp(8f), slotBoxPaint)
@@ -377,6 +411,7 @@ class FramingOverlayView(context: Context) : View(context) {
                     !activeRect().contains(event.x, event.y)
                 ) {
                     activeBoard = !activeBoard
+                    if (!activeBoard) rackTouched = true
                 }
                 dragHandle = hitHandle(event.x, event.y)
                 if (dragHandle == -2 && activeRect().contains(event.x, event.y)) {
@@ -407,11 +442,22 @@ class FramingOverlayView(context: Context) : View(context) {
     private fun onBarButton(id: String) {
         when (id) {
             "board" -> activeBoard = true
-            "rack" -> if (hasRack) activeBoard = false
+            "rack" -> if (hasRack) {
+                activeBoard = false
+                rackTouched = true
+            }
             "size" -> gridSize = if (gridSize == 11) 15 else 11
             "norack" -> {
                 hasRack = !hasRack
-                if (!hasRack) activeBoard = true
+                if (!hasRack) {
+                    activeBoard = true
+                } else if (!rackTouched) {
+                    val guess = defaultRackRect(boardRect.toIntRect(), height)
+                    rackRect.set(
+                        guess.left.toFloat(), guess.top.toFloat(),
+                        guess.right.toFloat(), guess.bottom.toFloat(),
+                    )
+                }
             }
             "cancel" -> {
                 onCancel?.invoke()
@@ -477,6 +523,17 @@ class FramingOverlayView(context: Context) : View(context) {
         if (r.top + h > height) r.top = height - h
         r.right = r.left + w
         r.bottom = r.top + h
+        if (r === rackRect) {
+            rackTouched = true
+        } else if (!rackTouched && hasRack) {
+            // The rack frame is still a starting guess: keep it
+            // under the board frame the user is placing (issue #59).
+            val guess = defaultRackRect(boardRect.toIntRect(), height)
+            rackRect.set(
+                guess.left.toFloat(), guess.top.toFloat(),
+                guess.right.toFloat(), guess.bottom.toFloat(),
+            )
+        }
     }
 
     private fun onTouchSlots(event: MotionEvent): Boolean {

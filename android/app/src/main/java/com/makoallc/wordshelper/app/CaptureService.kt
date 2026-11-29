@@ -34,6 +34,7 @@ import com.makoallc.wordshelper.core.SettleTracker
 import com.makoallc.wordshelper.core.analyzeFramedDetection
 import com.makoallc.wordshelper.core.boardReadsAsBoard
 import com.makoallc.wordshelper.core.boardSignature
+import com.makoallc.wordshelper.core.defaultRackRect
 import com.makoallc.wordshelper.core.detectFramed
 import com.makoallc.wordshelper.core.isBlankFrame
 import com.makoallc.wordshelper.core.rackStrings
@@ -338,6 +339,7 @@ class CaptureService : Service() {
             setStatus("Live capture is off — start it first, then frame the board.")
             return
         }
+        rackEmptyReframes = 0
         showFramingOverlay()
     }
 
@@ -356,15 +358,8 @@ class CaptureService : Service() {
         return IntRect(left, top, (left + side).toInt(), (top + side).toInt())
     }
 
-    /** A sensible starting rack frame: just under the board frame. */
-    private fun defaultRackRect(board: IntRect, h: Int): IntRect {
-        val boardH = (board.bottom - board.top).toDouble()
-        val rackH = maxOf(36.0, boardH * 0.16)
-        var top = board.bottom + boardH * 0.09
-        if (top + rackH > h) top = h - rackH
-        if (top < 0) top = 0.0
-        return IntRect(board.left, top.toInt(), board.right, (top + rackH).toInt())
-    }
+    // The starting rack frame is the core's defaultRackRect,
+    // measured against the real WWF layout (issue #59).
 
     /**
      * Shows the touchable framing overlay over whatever is on the
@@ -389,6 +384,10 @@ class CaptureService : Service() {
             } else {
                 framingRack != null || initial == null
             },
+            // A rack from a confirmed session or an in-progress
+            // framing was placed deliberately; a fresh default is a
+            // guess that follows the board frame (issue #59).
+            rackPlaced = framingRack != null || initial?.rack != null,
         )
         view.onConfirm = { b, size, r -> onFramingConfirmed(b, size, r) }
         view.onCancel = { onFramingCancelled() }
@@ -466,6 +465,15 @@ class CaptureService : Service() {
         }
     }
 
+    /**
+     * How many times this framing has already bounced back because
+     * the framed rack read zero tiles (issue #59): the bounce
+     * happens once per framing, so a deliberately reframed rack
+     * that still reads empty reaches the slots stage instead of
+     * looping.
+     */
+    private var rackEmptyReframes = 0
+
     /** Runs on the first clean frame after the frames were confirmed. */
     private fun finishFramingWithFrame(frame: RasterImage, pending: PendingFraming) {
         val det = detectFramed(frame, pending.board, pending.size, pending.rack)
@@ -475,6 +483,21 @@ class CaptureService : Service() {
             return
         }
         val slots = readFramedRack(frame, pending.rack)
+        if (slots.all { it.state == RackSlotState.EMPTY } && rackEmptyReframes == 0) {
+            // A framed rack with no tile in ANY slot is a mis-frame,
+            // not a rack: in issue #59 the rack frame sat on the bar
+            // above the tiles and the slots stage presented seven
+            // empty guesses on a full rack. Reopen framing on the
+            // rack frame once instead.
+            rackEmptyReframes = 1
+            showFramingOverlay()
+            framingView?.activateRack()
+            setStatus(
+                "No tiles found in the rack frame — drag the rack " +
+                    "frame over your tiles, then tap Confirm.",
+            )
+            return
+        }
         if (slots.all { it.state == RackSlotState.LETTER }) {
             completeSession(pending.board, pending.size, pending.rack, null, null)
         } else {
@@ -497,6 +520,7 @@ class CaptureService : Service() {
         framingBoard = null
         framingRack = null
         pendingFraming = null
+        rackEmptyReframes = 0
         // The session (if any) was never set aside, so cancelling a
         // reframe simply keeps the previous frame. Nothing reopens
         // by itself afterwards (issue #57).
@@ -518,6 +542,7 @@ class CaptureService : Service() {
         session = SessionFrame(board, size, rack, displayWidth, displayHeight)
         framingBoard = null
         framingRack = null
+        rackEmptyReframes = 0
         pendingConfirmedRack = confirmedRack
         pendingConfirmedRackDisplay = confirmedRackDisplay
         frameStale = false
