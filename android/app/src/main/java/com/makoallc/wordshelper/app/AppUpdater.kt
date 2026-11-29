@@ -3,6 +3,8 @@ package com.makoallc.wordshelper.app
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.makoallc.wordshelper.core.ReleaseInfo
+import com.makoallc.wordshelper.core.pickLatestRelease
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -48,36 +50,8 @@ object AppUpdater {
         }
 
     /** Compare semver-ish names: "1.0.0-beta.2" > "1.0.0-beta.1", release > its betas. */
-    fun compareVersions(a: String, b: String): Int {
-        fun parse(v: String): Pair<List<Int>, List<String>> {
-            val clean = v.removePrefix("v")
-            val parts = clean.split("-", limit = 2)
-            val core = parts[0].split(".").map { it.toIntOrNull() ?: 0 }
-            val pre = if (parts.size > 1) parts[1].split(".") else emptyList()
-            return core to pre
-        }
-        val (coreA, preA) = parse(a)
-        val (coreB, preB) = parse(b)
-        for (i in 0 until maxOf(coreA.size, coreB.size)) {
-            val x = coreA.getOrElse(i) { 0 }
-            val y = coreB.getOrElse(i) { 0 }
-            if (x != y) return x.compareTo(y)
-        }
-        if (preA.isEmpty() && preB.isEmpty()) return 0
-        if (preA.isEmpty()) return 1 // release beats prerelease
-        if (preB.isEmpty()) return -1
-        for (i in 0 until maxOf(preA.size, preB.size)) {
-            if (i >= preA.size) return -1
-            if (i >= preB.size) return 1
-            val x = preA[i]
-            val y = preB[i]
-            val xn = x.toIntOrNull()
-            val yn = y.toIntOrNull()
-            val cmp = if (xn != null && yn != null) xn.compareTo(yn) else x.compareTo(y)
-            if (cmp != 0) return cmp
-        }
-        return 0
-    }
+    fun compareVersions(a: String, b: String): Int =
+        com.makoallc.wordshelper.core.compareVersions(a, b)
 
     fun check(
         context: Context,
@@ -191,13 +165,29 @@ object AppUpdater {
         }
     }
 
+    /**
+     * Issue #53: do NOT take the first array match — the releases API
+     * does not return this repo's releases in version order (the array
+     * currently starts with v1.0.0-beta.9). Pick the channel's release
+     * with the highest version via the core picker.
+     */
     private fun pickRelease(releases: JSONArray, channel: UpdateChannel): JSONObject? {
+        val infos = ArrayList<ReleaseInfo>(releases.length())
         for (i in 0 until releases.length()) {
             val r = releases.getJSONObject(i)
-            if (r.optBoolean("draft")) continue
-            val pre = r.optBoolean("prerelease")
-            if (channel == UpdateChannel.STABLE && !pre) return r
-            if (channel == UpdateChannel.BETA && pre) return r
+            infos.add(
+                ReleaseInfo(
+                    tag = r.optString("tag_name"),
+                    prerelease = r.optBoolean("prerelease"),
+                    draft = r.optBoolean("draft"),
+                ),
+            )
+        }
+        val picked = pickLatestRelease(infos, betaChannel = channel == UpdateChannel.BETA)
+            ?: return null
+        for (i in 0 until releases.length()) {
+            val r = releases.getJSONObject(i)
+            if (r.optString("tag_name") == picked.tag) return r
         }
         return null
     }
