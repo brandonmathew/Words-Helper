@@ -807,35 +807,20 @@ class CaptureService : Service() {
     }
 
     /**
-     * Converts a captured image to a RasterImage. ImageReader's
-     * RGBA_8888 planes store bytes in R, G, B, A order per pixel (with
-     * possible row padding) — the channel order matters exactly as it
-     * did for the Windows BGRA bug (issue #21): the detector's rack
-     * search keys on red minus blue, so swapped channels would make
-     * every rack tile invisible.
+     * Converts a captured image to a RasterImage. The channel order
+     * matters exactly as it did for the Windows BGRA bug (issue
+     * #21): on this device the MediaProjection reader's planes
+     * deliver B, G, R, A bytes despite the RGBA_8888 request, and
+     * reading them as R, G, B, A made every live rack tile
+     * invisible to the detector's red-minus-blue tile key (issue
+     * #64). The conversion itself lives in the core
+     * ([RasterImage.fromCapturePlane]) so it is unit-tested.
      */
     private fun imageToRaster(image: Image): RasterImage {
-        val width = image.width
-        val height = image.height
         val plane = image.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val px = IntArray(width * height)
-        val row = ByteArray(rowStride)
-        for (y in 0 until height) {
-            buffer.position(y * rowStride)
-            buffer.get(row, 0, minOf(rowStride, buffer.remaining()))
-            for (x in 0 until width) {
-                val o = x * pixelStride
-                val r = row[o].toInt() and 0xFF
-                val g = row[o + 1].toInt() and 0xFF
-                val b = row[o + 2].toInt() and 0xFF
-                val a = if (pixelStride >= 4) row[o + 3].toInt() and 0xFF else 0xFF
-                px[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
-            }
-        }
-        return RasterImage(width, height, px)
+        return RasterImage.fromCapturePlane(
+            image.width, image.height, plane.buffer, plane.pixelStride, plane.rowStride,
+        )
     }
 
     // ---- overlay ----
