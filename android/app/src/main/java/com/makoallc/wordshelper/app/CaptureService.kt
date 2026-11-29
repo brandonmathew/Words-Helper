@@ -275,6 +275,19 @@ class CaptureService : Service() {
     @Volatile
     private var framingRack: IntRect? = null
 
+    /** Framing overlay origin/view size at the last Confirm (issue #68), for the diagnostic. */
+    @Volatile
+    private var lastFramingOriginX: Int? = null
+
+    @Volatile
+    private var lastFramingOriginY: Int? = null
+
+    @Volatile
+    private var lastFramingViewW: Int? = null
+
+    @Volatile
+    private var lastFramingViewH: Int? = null
+
     private val tracker = SettleTracker()
     private var consecutiveBlankFrames = 0
     private var blankReported = false
@@ -416,6 +429,11 @@ class CaptureService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                // Same caveat as the suggestion overlay (issue
+                // #68): the window's origin is NOT the display's
+                // origin on the S25; FramingOverlayView measures
+                // its on-screen origin and converts rects between
+                // view and display coordinates itself.
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
@@ -472,6 +490,17 @@ class CaptureService : Service() {
         framingBoard = board
         framingSize = size
         framingRack = rack
+        // The framing overlay's measured coordinate offset at
+        // Confirm (issue #68), for the diagnostic bundle: [board]
+        // and [rack] arrive already converted to display
+        // coordinates by the view.
+        framingView?.let { v ->
+            val o = v.measuredOrigin()
+            lastFramingOriginX = o[0]
+            lastFramingOriginY = o[1]
+            lastFramingViewW = v.width
+            lastFramingViewH = v.height
+        }
         getSharedPreferences("settings", MODE_PRIVATE).edit()
             .putInt("board_size", size).apply()
         hideFramingOverlay()
@@ -500,10 +529,11 @@ class CaptureService : Service() {
     ) {
         val det = detectFramed(frame, pending.board, pending.size, pending.rack)
         val slots = readFramedRack(frame, pending.rack)
-        // Measurement only (issue #66): whatever this read decided,
-        // save the pixels and numbers it decided from, so the next
-        // diagnosis works from the device's actual frame instead
-        // of a simulation. This changes nothing the read does.
+        // Diagnostic bundle (issue #66): whatever this read
+        // decided, save the pixels and numbers it decided from, so
+        // the next diagnosis works from the device's actual frame
+        // instead of a simulation. This changes nothing the read
+        // does.
         saveLiveDiagnostic(frame, pending, det, planeFacts)
         if (!det.ok) {
             setStatus("The framed board area could not be read — try framing it again.")
@@ -843,14 +873,13 @@ class CaptureService : Service() {
     }
 
     /**
-     * Converts a captured image to a RasterImage. The channel order
-     * matters exactly as it did for the Windows BGRA bug (issue
-     * #21): on this device the MediaProjection reader's planes
-     * deliver B, G, R, A bytes despite the RGBA_8888 request, and
-     * reading them as R, G, B, A made every live rack tile
-     * invisible to the detector's red-minus-blue tile key (issue
-     * #64). The conversion itself lives in the core
-     * ([RasterImage.fromCapturePlane]) so it is unit-tested.
+     * Converts a captured image to a RasterImage. The conversion
+     * itself lives in the core ([RasterImage.fromCapturePlane]) so
+     * it is unit-tested. Its byte order is the measured one
+     * (issue #66's bundle: the plane bytes at a yellow tile are
+     * `ff c1 07 ff` = R, G, B, A); the B, G, R, A reading shipped
+     * in beta.25/26 on issue #64's inference was refuted by that
+     * measurement and reverted in issue #68 — see the core's doc.
      */
     private fun imageToRaster(image: Image): RasterImage {
         val plane = image.planes[0]
@@ -948,6 +977,10 @@ class CaptureService : Service() {
                 detection = det,
                 slots = rackSlotDiagnostics(frame, pending.rack),
                 plane = planeFacts,
+                framingOriginX = lastFramingOriginX,
+                framingOriginY = lastFramingOriginY,
+                framingViewWidth = lastFramingViewW,
+                framingViewHeight = lastFramingViewH,
             ).format()
             val full = Bitmap.createBitmap(
                 frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888,
@@ -990,13 +1023,13 @@ class CaptureService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                // Issue #54: pin the overlay's frame to the full
-                // display by construction. The coordinate chain
-                // (capture frame -> framed rect -> core mapping)
-                // is identity in full-display pixels; this flag
-                // keeps the window's own origin at the display's
-                // origin instead of depending on the platform's
-                // default inset behaviour for overlay windows.
+                // Issue #54: lay the overlay out in screen
+                // coordinates. NOTE (issue #68): this flag does NOT
+                // put the window's own origin at the display's
+                // origin on Brandon's S25 — the view's on-screen
+                // origin is inset ~102px from the display top — so
+                // views measure it with getLocationOnScreen and
+                // convert; nothing may assume the two coincide.
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {

@@ -22,8 +22,14 @@ import com.makoallc.wordshelper.core.imageToScreen
  * plays it.
  *
  * Coordinates: the core maps detection rects from capture-frame space
- * to screen space (the display rect at the origin); this view draws
- * in that same screen space because it covers the whole display.
+ * to screen space (the display rect at the origin), and this view
+ * draws in that display space — compensating for the overlay
+ * window's measured on-screen origin (issue #68): on Brandon's S25
+ * the window's top is inset ~102px from the display top, so drawing
+ * display coordinates uncompensated would put the solution ~102px
+ * too low. [onDraw] translates the canvas by the measured origin;
+ * on a device whose window sits at the display origin the
+ * translation is zero.
  */
 class LiveOverlayView(context: Context) : View(context) {
 
@@ -33,6 +39,18 @@ class LiveOverlayView(context: Context) : View(context) {
     private var displayHeight = 0
     private var detection: Detection? = null
     private var move: Move? = null
+
+    /** This view's on-screen origin (issue #68): display = view + origin. */
+    private var originX = 0
+    private var originY = 0
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        originX = loc[0]
+        originY = loc[1]
+    }
 
     private val cellFill = Paint().apply {
         color = Color.argb(120, 76, 175, 80)
@@ -89,6 +107,15 @@ class LiveOverlayView(context: Context) : View(context) {
         super.onDraw(canvas)
         val det = detection ?: return
         if (!det.ok || frameWidth <= 0 || frameHeight <= 0) return
+        canvas.save()
+        // Drawing coordinates are display coordinates; the canvas
+        // is in view coordinates, offset by the window's origin.
+        canvas.translate(-originX.toFloat(), -originY.toFloat())
+        drawSolution(canvas, det)
+        canvas.restore()
+    }
+
+    private fun drawSolution(canvas: Canvas, det: Detection) {
         val screen = RectD(0.0, 0.0, displayWidth.toDouble(), displayHeight.toDouble())
         fun map(r: RectD): RectF {
             val s = imageToScreen(r, frameWidth, frameHeight, screen)
