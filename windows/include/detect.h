@@ -51,17 +51,6 @@ struct Detection {
     std::string fingerprintName;
 };
 
-// Final letter decision for one tile glyph: the template-match winner,
-// corrected by structural arbitration for the confusable letter pairs
-// {S,B}, {C,O} and {O,P,Q,R} (see detect.cpp). scores are the per-letter
-// best template IoU (index 0 = 'A'); stem, leg, hw and rightMid are
-// structural features of the glyph measured on its own bounding box:
-// left-stem row coverage, bottom-right leg ink fraction, height/width,
-// and ink coverage of the middle rows in the right band. Exposed for
-// unit tests.
-char arbitrateLetter(const double scores[26], double stem, double leg,
-                     double hw, double rightMid);
-
 // Runs the full detection pipeline on a decoded image. Pure image
 // processing; no file or OS access.
 Detection detectBoard(const Image& img);

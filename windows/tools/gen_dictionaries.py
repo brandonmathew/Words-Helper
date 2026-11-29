@@ -9,7 +9,7 @@ files (issue #29), so the dictionaries are embedded in the executable
 itself: every update carries them and no on-disk files are needed. The
 .txt files under shared/dictionary/ stay the canonical sources and the
 provenance record (see shared/DICTIONARY.md); this header is generated
-from them and committed, like glyph_templates.h. Re-run after changing
+from them and committed, like glyph_model.h. Re-run after changing
 either list:
 
     python3 windows/tools/gen_dictionaries.py
