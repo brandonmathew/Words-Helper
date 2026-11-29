@@ -1,6 +1,7 @@
 package com.makoallc.wordshelper.core
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -17,8 +18,8 @@ import kotlin.math.sqrt
  *   2. Classify each cell from its interior: start marker (purple '+'),
  *      tile (one dominant glyph) vs bonus cell (colour family + the
  *      printed DL/TL/DW/TW label's first letter) vs plain empty.
- *   3. Read tile letters by template matching (GlyphTemplates) with
- *      structural arbitration for the confusable pairs.
+ *   3. Read tile letters with a trained classifier (GlyphModel) over
+ *      the normalised 48x48 glyph mask.
  *   4. Complete cells the image cannot show (tiles cover their bonus)
  *      from a known-layout fingerprint when no visible bonus contradicts
  *      it and agreement is overwhelming; otherwise leave them unknown.
@@ -516,7 +517,7 @@ private fun contrastInk(c: Crop, thr: Double = 75.0): Mask {
 
 // Fit the mask's ink bbox into a 48x48 canvas preserving aspect (bilinear
 // resample, ink threshold at 100/255) - the same normalisation the
-// templates in GlyphTemplates were generated with.
+// classifier's training glyphs were generated with.
 private fun normalizeGlyph(m: Mask): Mask {
     val out = Mask(48, 48)
     var x0 = m.w
@@ -565,25 +566,53 @@ private fun normalizeGlyph(m: Mask): Mask {
     return out
 }
 
-private fun maskIou(a: Mask, rows: LongArray): Double {
-    var inter = 0L
-    var uni = 0L
-    for (y in 0 until 48) {
-        val t = rows[y]
-        for (x in 0 until 48) {
-            val av = a.at(x, y)
-            val bv = ((t shr (47 - x)) and 1L) != 0L
-            if (av && bv) inter++
-            if (av || bv) uni++
-        }
-    }
-    return if (uni != 0L) inter.toDouble() / uni else 0.0
-}
-
 private class LetterRead {
     var ok = false
     var letter: Char = ' '
-    var score = 0f // best IoU
+    var score = 0f // classifier probability of the winning letter
+}
+
+// ---------------- letter classifier ----------------
+
+// Trained MLP over the normalised 48x48 glyph mask (see
+// windows/docs/letter-classifier.md and windows/tools/
+// train_classifier.py). Weights live in GlyphModel (generated from
+// windows/include/glyph_model.h); inference is a sparse first layer
+// (only ink pixels contribute), a ReLU hidden layer, and a softmax.
+// This replaces the old template matching plus per-pair structural
+// arbitration wholesale: there is no second decision stage that could
+// override the classifier.
+private fun classifyGlyph(nm: Mask): Pair<Char, Float> {
+    val w1 = GlyphModel.W1
+    val w2 = GlyphModel.W2
+    val h = GlyphModel.B1.copyOf()
+    for (y in 0 until 48) {
+        for (x in 0 until 48) {
+            if (nm.at(x, y)) {
+                val base = (y * 48 + x) * GlyphModel.HIDDEN
+                for (j in 0 until GlyphModel.HIDDEN) h[j] += w1[base + j]
+            }
+        }
+    }
+    for (j in h.indices) if (h[j] < 0f) h[j] = 0f
+    val logits = FloatArray(GlyphModel.CLASSES)
+    var mx = -1e30f
+    for (c in 0 until GlyphModel.CLASSES) {
+        var acc = GlyphModel.B2[c]
+        for (j in 0 until GlyphModel.HIDDEN) {
+            acc += h[j] * w2[j * GlyphModel.CLASSES + c]
+        }
+        logits[c] = acc
+        if (acc > mx) mx = acc
+    }
+    var best = 0
+    var sum = 0.0
+    for (c in 0 until GlyphModel.CLASSES) {
+        if (logits[c] > logits[best]) best = c
+        sum += exp((logits[c] - mx).toDouble())
+    }
+    val prob = (exp((logits[best] - mx).toDouble()) / sum).toFloat()
+    return ('A' + best) to prob
 }
 
 /** Reads one tile glyph: the largest contrast-ink component of the crop. */
@@ -596,64 +625,10 @@ private fun readLetter(crop: Crop): LetterRead {
     for (c in comps) if (c.area > best.area) best = c
     if (best.area < 0.02 * crop.w * crop.h) return out
     val nm = normalizeGlyph(best.mask)
-    val scores = DoubleArray(26)
-    for (t in GlyphTemplates.TEMPLATES) {
-        val s = maskIou(nm, t.rows)
-        val idx = t.letter - 'A'
-        if (s > scores[idx]) scores[idx] = s
-    }
-    // Structural features of the glyph, measured on its own bounding
-    // box. The arbitration in arbitrateLetter decides the confusable
-    // pairs from these, because small or anti-aliased glyphs - and tile
-    // fonts outside the template set - blur the template scores
-    // together.
-    val g = best
-    val bw = g.width()
-    val bh = g.height()
-    val bandW = max(1, lround(bw * 0.18))
-    var stemRows = 0
-    for (y in g.y0..g.y1) {
-        var any = false
-        var x = g.x0
-        while (x < g.x0 + bandW && !any) {
-            any = g.mask.at(x, y)
-            x++
-        }
-        if (any) stemRows++
-    }
-    val stem = if (bh != 0) stemRows.toDouble() / bh else 0.0
-    val ly = g.y0 + (bh * 0.78).toInt()
-    val lx = g.x0 + (bw * 0.45).toInt()
-    var legInk = 0L
-    var legArea = 0L
-    for (y in ly..g.y1) {
-        for (x in lx..g.x1) {
-            legArea++
-            if (g.mask.at(x, y)) legInk++
-        }
-    }
-    val leg = if (legArea != 0L) legInk.toDouble() / legArea else 0.0
-    val hw = if (bw != 0) bh.toDouble() / bw else 1.0
-    val ry0 = g.y0 + (bh * 0.35).toInt()
-    val ry1 = g.y0 + (bh * 0.65).toInt()
-    val bandX = g.x1 - bandW + 1
-    var midRows = 0
-    var midHit = 0
-    for (y in ry0..ry1) {
-        midRows++
-        var any = false
-        var x = bandX
-        while (x <= g.x1 && !any) {
-            any = g.mask.at(x, y)
-            x++
-        }
-        if (any) midHit++
-    }
-    val rightMid = if (midRows != 0) midHit.toDouble() / midRows else 0.0
-    val letter = arbitrateLetter(scores, stem, leg, hw, rightMid)
+    val (letter, prob) = classifyGlyph(nm)
     out.ok = true
     out.letter = letter
-    out.score = scores[letter - 'A'].toFloat()
+    out.score = prob
     return out
 }
 
@@ -893,75 +868,6 @@ private fun rackTiles(img: FImage, px: DoubleArray, py: DoubleArray, n: Int): Li
         )
     }
     return out
-}
-
-// ---------------- letter arbitration ----------------
-
-/**
- * Decides the final letter from the template scores plus the glyph's
- * structural features. Template matching alone confuses letter pairs
- * whose shapes converge in a tile font outside the template set
- * (issue #25: a PlayScrabble S matched the B templates better than its
- * own, and its C matched O better than C). The structural features
- * below separate those pairs on every glyph measured — all template
- * glyphs and every tile of the real frames — with a wide margin, and
- * each rule only fires when the pair's template scores are close, so
- * a clear template win is trusted as-is.
- *
- * [scores] are the per-letter best template IoU (index 0 = 'A');
- * [stem], [leg], [hw] and [rightMid] are structural features of the
- * glyph measured on its own bounding box: left-stem row coverage,
- * bottom-right leg ink fraction, height/width, and ink coverage of the
- * middle rows in the right band. Exposed for unit tests.
- */
-fun arbitrateLetter(
-    scores: DoubleArray,
-    stem: Double,
-    leg: Double,
-    hw: Double,
-    rightMid: Double,
-): Char {
-    var bi = 0
-    for (i in 1 until 26) if (scores[i] > scores[bi]) bi = i
-    var letter = 'A' + bi
-    fun within(ch: Char, win: Double): Boolean = scores[ch - 'A'] >= scores[bi] - win
-    // {S, B}: B carries a straight stem down the whole left edge, so
-    // every glyph row has ink in the left band (coverage 1.00 for every
-    // template B and every measured real B); S is two curves and never
-    // reaches that (0.59-0.80 measured). The stem decides.
-    if ((letter == 'S' || letter == 'B') && within(if (letter == 'S') 'B' else 'S', 0.12)) {
-        letter = if (stem >= 0.90) 'B' else 'S'
-    }
-    // {C, O}: O is a closed ring, so its middle rows always carry ink
-    // in the right band (1.00 for every template O and every measured
-    // real O); C is open on the right (0.00 for every template C, 0.43
-    // for the measured real C whose template scores favoured O). An
-    // in-between value is ambiguous (a G, say) and keeps the winner.
-    if ((letter == 'C' || letter == 'O') && within(if (letter == 'C') 'O' else 'C', 0.12)) {
-        if (rightMid <= 0.55) letter = 'C'
-        else if (rightMid >= 0.85) letter = 'O'
-    }
-    // {O, P, Q, R}: decided by structural features of the glyph itself:
-    //   - left-stem coverage: P and R carry a straight stem down the
-    //     left edge, so nearly every glyph row has ink in the left band;
-    //     the curved bowls of O and Q touch the band far less.
-    //   - leg-strip ink (bottom rows, right of centre): R's leg lands
-    //     there; P's lower right is empty.
-    //   - height/width: Q's tail drops below its bowl, making the glyph
-    //     measurably taller for its width than O.
-    // Arbitration only chooses among set members whose template scores
-    // are close to the winner's: a clear template win (an exact-font
-    // glyph) is trusted as-is.
-    if (letter == 'O' || letter == 'P' || letter == 'Q' || letter == 'R') {
-        fun close(ch: Char): Boolean = scores[ch - 'A'] >= scores[bi] - 0.06
-        val decided: Char = if (stem >= 0.90) {
-            if (leg < 0.15) 'P' else 'R'
-        } else {
-            if (hw >= 1.24 && stem <= 0.85) 'Q' else 'O'
-        }
-        if (decided != letter && close(decided)) letter = decided
-    }
-    return letter
 }
 
 // ---------------- main entry ----------------
