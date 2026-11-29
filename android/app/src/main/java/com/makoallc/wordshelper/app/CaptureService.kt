@@ -18,18 +18,26 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.makoallc.wordshelper.core.IntRect
+import com.makoallc.wordshelper.core.RackSlot
+import com.makoallc.wordshelper.core.RackSlotState
 import com.makoallc.wordshelper.core.RasterImage
+import com.makoallc.wordshelper.core.ReframeWatchdog
 import com.makoallc.wordshelper.core.SettleTracker
 import com.makoallc.wordshelper.core.analyzeFramedDetection
+import com.makoallc.wordshelper.core.boardReadsAsBoard
 import com.makoallc.wordshelper.core.boardSignature
 import com.makoallc.wordshelper.core.detectFramed
 import com.makoallc.wordshelper.core.isBlankFrame
+import com.makoallc.wordshelper.core.rackStrings
+import com.makoallc.wordshelper.core.readFramedRack
+import com.makoallc.wordshelper.core.screenSignature
 import com.makoallc.wordshelper.core.withRack
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -41,14 +49,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  * (Android 14+ rules) and starts this service with the result. The
  * service mirrors the display into an ImageReader. Since issue #50
  * the board is NOT found automatically: the user frames it once per
- * session (a "Frame board" request snapshots the current display;
- * the activity shows the framing UI over that still and sends the
- * chosen board/rack rectangles back as a session). Each frame is
- * then read inside the session's rectangles, and the core
+ * session. Since issue #54 framing happens in a touchable overlay
+ * over the running game (FramingOverlayView): it opens BY ITSELF
+ * when a screen settles while no frame is set, the user drags the
+ * board/rack frames over the real board and rack, confirms, checks
+ * any glyph-less rack slots in the overlay, and the overlay then
+ * returns to touch-through suggestion mode. If the framed region
+ * stops reading as a board across several settled screens, the
+ * framing overlay is offered again automatically. The "Frame
+ * board" notification action remains as a manual backup. Each
+ * frame is then read inside the session's rectangles, and the core
  * SettleTracker decides when a board has settled; a settled board is
  * solved at once and the answer is drawn into a touch-through
- * overlay window. Reframe reopens the framing UI (the game view may
- * have moved); Rescan re-reads within the current frame. The app
+ * overlay window. Rescan re-reads within the current frame. The app
  * never plays the move itself.
  *
  * If the captured frames come back black — the game may be blocking
@@ -86,18 +99,6 @@ class CaptureService : Service() {
         /** Set by the activity while it is in the foreground. */
         @Volatile
         var statusListener: ((String) -> Unit)? = null
-
-        /**
-         * A captured still waiting for the activity's framing UI
-         * (issue #50). Set by a frame request; the activity consumes
-         * it (and clears it) when it opens the framing UI.
-         */
-        @Volatile
-        var pendingFramingFrame: RasterImage? = null
-
-        /** Set by the activity while it is in the foreground. */
-        @Volatile
-        var framingListener: (() -> Unit)? = null
 
         @Volatile
         var running: Boolean = false
@@ -186,6 +187,52 @@ class CaptureService : Service() {
 
     private val pipeline = Executors.newSingleThreadExecutor()
     private val pipelineBusy = AtomicBoolean(false)
+
+    // ---- live framing overlay state (issue #54) ----
+
+    private var framingView: FramingOverlayView? = null
+
+    @Volatile
+    private var framingShowing = false
+
+    /** Window operations are posted here: framing can be triggered from the pipeline thread. */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Settle tracker over whole-screen signatures (auto framing trigger). */
+    private val screenTracker = SettleTracker()
+
+    /** Consecutive settled reads that no longer read as a board. */
+    private val watchdog = ReframeWatchdog()
+
+    /** The session kept aside while a watchdog reframe is offered. */
+    private var sessionBeforeReframe: SessionFrame? = null
+
+    /** Screen signature for which auto framing was last cancelled. */
+    private var suppressedScreenSig: String? = null
+
+    @Volatile
+    private var lastScreenSig: String = ""
+
+    /** Rectangles confirmed in the overlay, waiting for a clean frame to read the rack from. */
+    private data class PendingFraming(
+        val board: IntRect,
+        val size: Int,
+        val rack: IntRect,
+    )
+
+    @Volatile
+    private var pendingFraming: PendingFraming? = null
+
+    /** The rectangles of the framing currently in progress (slots stage included). */
+    @Volatile
+    private var framingBoard: IntRect? = null
+
+    @Volatile
+    private var framingSize: Int = 11
+
+    @Volatile
+    private var framingRack: IntRect? = null
+
     private val tracker = SettleTracker()
     private var consecutiveBlankFrames = 0
     private var blankReported = false
@@ -229,7 +276,7 @@ class CaptureService : Service() {
                 }
             }
             ACTION_FRAME_REQUEST -> {
-                handleFrameRequest(intent.getBooleanExtra(EXTRA_OPEN_ACTIVITY, false))
+                handleFrameRequest()
             }
             ACTION_SET_FRAME -> {
                 val b = intent.getIntArrayExtra(EXTRA_BOARD)
@@ -256,41 +303,204 @@ class CaptureService : Service() {
     }
 
     /**
-     * Snapshots the latest captured frame for the framing UI. The
-     * still must show the GAME, so this is normally triggered from
-     * the notification while the game is in the foreground; the
-     * activity is then opened over it. If the activity is already in
-     * the foreground it consumes the still via [framingListener].
+     * Manual framing backup (notification action / activity
+     * button): show the framing overlay now. Framing normally
+     * starts by itself when a screen settles with no frame set
+     * (see processFrame).
      */
-    private fun handleFrameRequest(openActivity: Boolean) {
-        val frame = latestFrame
-        if (frame == null || isBlankFrame(frame)) {
-            setStatus(
-                "No usable frame yet — switch to your game first, " +
-                    "then tap Frame board again.",
-            )
+    private fun handleFrameRequest() {
+        if (!running) {
+            setStatus("Live capture is off — start it first, then frame the board.")
             return
         }
-        pendingFramingFrame = frame
-        framingListener?.invoke()
-        if (openActivity) {
+        showFramingOverlay()
+    }
+
+    // ---- framing overlay (issue #54) ----
+
+    private fun savedBoardSize(): Int {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        return if (prefs.getInt("board_size", 11) == 15) 15 else 11
+    }
+
+    /** A sensible starting board frame: centred, most of the display width. */
+    private fun defaultBoardRect(w: Int, h: Int): IntRect {
+        val side = minOf(w * 0.93, h * 0.72)
+        val left = ((w - side) / 2).toInt()
+        val top = minOf(h * 0.28, h - side).toInt()
+        return IntRect(left, top, (left + side).toInt(), (top + side).toInt())
+    }
+
+    /** A sensible starting rack frame: just under the board frame. */
+    private fun defaultRackRect(board: IntRect, h: Int): IntRect {
+        val boardH = (board.bottom - board.top).toDouble()
+        val rackH = maxOf(36.0, boardH * 0.16)
+        var top = board.bottom + boardH * 0.09
+        if (top + rackH > h) top = h - rackH
+        if (top < 0) top = 0.0
+        return IntRect(board.left, top.toInt(), board.right, (top + rackH).toInt())
+    }
+
+    /**
+     * Shows the touchable framing overlay over whatever is on the
+     * screen (the game). The suggestion overlay is swapped out
+     * while framing is up. Initial rectangles come from the
+     * current/previous session when there is one.
+     */
+    private fun showFramingOverlay() {
+        if (framingShowing || !running) return
+        val initial = session ?: sessionBeforeReframe
+        val board = framingBoard ?: initial?.board
+            ?: defaultBoardRect(displayWidth, displayHeight)
+        val rack = framingRack ?: initial?.rack
+            ?: defaultRackRect(board, displayHeight)
+        val view = FramingOverlayView(this)
+        view.setup(
+            board = board,
+            size = framingBoard?.let { framingSize } ?: (initial?.size ?: savedBoardSize()),
+            rack = rack,
+            rackEnabled = if (initial != null && framingBoard == null) {
+                initial.rack != null
+            } else {
+                framingRack != null || initial == null
+            },
+        )
+        view.onConfirm = { b, size, r -> onFramingConfirmed(b, size, r) }
+        view.onCancel = { onFramingCancelled() }
+        view.onSlotsDone = { slots -> onSlotsConfirmed(slots) }
+        view.onSlotsBack = { framingView?.showFrameStage() }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+        framingView = view
+        framingShowing = true
+        mainHandler.post {
+            removeOverlay()
             try {
-                startActivity(
-                    Intent(this, MainActivity::class.java).apply {
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP,
-                        )
-                        putExtra(MainActivity.EXTRA_OPEN_FRAMING, true)
-                    },
-                )
+                getSystemService(WindowManager::class.java).addView(view, params)
             } catch (e: Exception) {
-                // Background activity starts can be refused; the still
-                // stays pending and the activity picks it up on resume.
-                setStatus("Frame captured — open Words Helper to frame the board.")
+                // Window refused (permission revoked mid-flight); the
+                // state flags are reset so capture continues unframed.
+                framingView = null
+                framingShowing = false
+                addOverlay()
             }
         }
+        setStatus("Drag the frames over the board and rack, then tap Confirm.")
+    }
+
+    private fun removeFramingView() {
+        val view = framingView
+        framingView = null
+        framingShowing = false
+        if (view != null) {
+            mainHandler.post {
+                try {
+                    getSystemService(WindowManager::class.java).removeView(view)
+                } catch (e: Exception) {
+                    // Already detached.
+                }
+            }
+        }
+    }
+
+    /** Hides the framing overlay and restores the suggestion overlay. */
+    private fun hideFramingOverlay() {
+        if (!framingShowing) return
+        removeFramingView()
+        addOverlay()
+    }
+
+    /**
+     * Frames confirmed in the overlay. With no rack, the session
+     * starts at once. With a rack, the overlay hides and the next
+     * clean captured frame (no overlay in it) is read: if every
+     * slot read as a letter the session starts; otherwise the
+     * overlay comes back in its slots stage for the Empty /
+     * Wild card check.
+     */
+    private fun onFramingConfirmed(board: IntRect, size: Int, rack: IntRect?) {
+        framingBoard = board
+        framingSize = size
+        framingRack = rack
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+            .putInt("board_size", size).apply()
+        hideFramingOverlay()
+        if (rack == null) {
+            completeSession(board, size, null, null, null)
+        } else {
+            pendingFraming = PendingFraming(board, size, rack)
+            setStatus("Reading the rack…")
+        }
+    }
+
+    /** Runs on the first clean frame after the frames were confirmed. */
+    private fun finishFramingWithFrame(frame: RasterImage, pending: PendingFraming) {
+        val det = detectFramed(frame, pending.board, pending.size, pending.rack)
+        if (!det.ok) {
+            setStatus("The framed board area could not be read — try framing it again.")
+            showFramingOverlay()
+            return
+        }
+        val slots = readFramedRack(frame, pending.rack)
+        if (slots.all { it.state == RackSlotState.LETTER }) {
+            completeSession(pending.board, pending.size, pending.rack, null, null)
+        } else {
+            showFramingOverlay()
+            framingView?.showSlotsStage(slots)
+            setStatus("Check the rack slots in the overlay, then tap Solve.")
+        }
+    }
+
+    /** Slots confirmed in the overlay: start the session with exactly those. */
+    private fun onSlotsConfirmed(slots: List<RackSlot>) {
+        val board = framingBoard ?: return
+        val (rack, display) = rackStrings(slots)
+        hideFramingOverlay()
+        completeSession(board, framingSize, framingRack, rack, display)
+    }
+
+    private fun onFramingCancelled() {
+        hideFramingOverlay()
+        framingBoard = null
+        framingRack = null
+        pendingFraming = null
+        if (session == null && sessionBeforeReframe != null) {
+            session = sessionBeforeReframe
+            sessionBeforeReframe = null
+            setStatus("Reframe cancelled — keeping the previous frame.")
+        } else {
+            setStatus("Framing cancelled.")
+        }
+        // Do not immediately auto-reopen on the same screen.
+        suppressedScreenSig = lastScreenSig
+    }
+
+    /** Starts (or replaces) the framed session and resumes watching. */
+    private fun completeSession(
+        board: IntRect,
+        size: Int,
+        rack: IntRect?,
+        confirmedRack: String?,
+        confirmedRackDisplay: String?,
+    ) {
+        session = SessionFrame(board, size, rack, displayWidth, displayHeight)
+        sessionBeforeReframe = null
+        framingBoard = null
+        framingRack = null
+        pendingConfirmedRack = confirmedRack
+        pendingConfirmedRackDisplay = confirmedRackDisplay
+        watchdog.onReadable()
+        tracker.reset()
+        overlayView?.clearSolution()
+        setStatus("Board framed — watching the framed board for your move…")
     }
 
     override fun onDestroy() {
@@ -359,8 +569,9 @@ class CaptureService : Service() {
         addOverlay()
         running = true
         setStatus(
-            "Live capture is on — switch to your game, then tap \"Frame board\" " +
-                "in the Words Helper notification to frame the board and rack.",
+            "Live capture is on — switch to your game; the framing overlay " +
+                "opens by itself when the game settles. Drag the frames over " +
+                "the board and rack, then tap Confirm.",
         )
     }
 
@@ -374,6 +585,11 @@ class CaptureService : Service() {
 
     private fun releaseCapture() {
         session = null
+        sessionBeforeReframe = null
+        pendingFraming = null
+        framingBoard = null
+        framingRack = null
+        removeFramingView()
         latestFrame = null
         pendingConfirmedRack = null
         pendingConfirmedRackDisplay = null
@@ -391,6 +607,18 @@ class CaptureService : Service() {
     // ---- frame pipeline ----
 
     private fun processFrame(frame: RasterImage) {
+        // While the framing overlay is up, the mirror shows the
+        // overlay itself; frames feed nothing (issue #54).
+        if (framingShowing) return
+        // The first clean frame after the frames were confirmed is
+        // spent reading the rack for the slots check.
+        val pending = pendingFraming
+        if (pending != null) {
+            pendingFraming = null
+            latestFrame = frame
+            finishFramingWithFrame(frame, pending)
+            return
+        }
         if (isBlankFrame(frame)) {
             consecutiveBlankFrames++
             if (consecutiveBlankFrames >= BLANK_FRAMES_TO_REPORT && !blankReported) {
@@ -408,13 +636,53 @@ class CaptureService : Service() {
         blankReported = false
         latestFrame = frame
 
+        // Screen-settle bookkeeping (issue #54): when a NEW screen
+        // settles — two consecutive frames with the same whole-
+        // screen signature — either open framing by itself (no
+        // frame set yet) or check the framed region still reads
+        // as a board (watchdog reframe offer).
+        val sig = screenSignature(frame)
+        lastScreenSig = sig
+        if (screenTracker.observe(sig)) {
+            screenTracker.markHandled()
+            val current = session
+            if (current == null) {
+                if (sig != suppressedScreenSig) {
+                    showFramingOverlay()
+                    return
+                }
+            } else {
+                val det = detectFramed(
+                    frame,
+                    scaleRectToFrame(current.board, current, frame),
+                    current.size,
+                    current.rack?.let { scaleRectToFrame(it, current, frame) },
+                )
+                if (boardReadsAsBoard(det)) {
+                    watchdog.onReadable()
+                } else if (watchdog.onUnreadable()) {
+                    sessionBeforeReframe = current
+                    session = null
+                    overlayView?.clearSolution()
+                    setStatus(
+                        "The framed area no longer reads as a board — " +
+                            "frame it again.",
+                    )
+                    showFramingOverlay()
+                    return
+                }
+            }
+        }
+
         val sess = session
         if (sess == null) {
             // No frame yet: the board is only ever read inside a
-            // user-framed rectangle (issue #50).
-            val hint = "Live capture is on — switch to your game, then tap " +
-                "\"Frame board\" in the Words Helper notification to frame " +
-                "the board and rack."
+            // user-framed rectangle (issue #50). Framing opens by
+            // itself when the game screen settles (above); the
+            // notification's Frame board action is the manual backup.
+            val hint = "Live capture is on — the framing overlay opens by " +
+                "itself when your game settles; or tap \"Frame board\" in " +
+                "the Words Helper notification."
             if (lastStatus != hint) setStatus(hint)
             return
         }
@@ -522,7 +790,15 @@ class CaptureService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                // Issue #54: pin the overlay's frame to the full
+                // display by construction. The coordinate chain
+                // (capture frame -> framed rect -> core mapping)
+                // is identity in full-display pixels; this flag
+                // keeps the window's own origin at the display's
+                // origin instead of depending on the platform's
+                // default inset behaviour for overlay windows.
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START

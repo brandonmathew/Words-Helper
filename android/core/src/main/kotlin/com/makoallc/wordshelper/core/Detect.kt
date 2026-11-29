@@ -78,6 +78,16 @@ data class Detection(
     val startRow: Int = -1,
     val startCol: Int = -1,
     val startConfidence: Float = 0f,
+    /**
+     * Best known-layout agreement over the DETECTED bonus cells
+     * (issue #54): how many detected bonuses match the closest known
+     * layout, and how many contradict it. The adoption rule for
+     * [fingerprintUsed] is strict (a single contradiction blocks
+     * it); these raw counts let callers judge "does this region read
+     * as a known board" with a tolerant threshold.
+     */
+    val fingerprintAgree: Int = 0,
+    val fingerprintDisagree: Int = 0,
     /** Rack letters only, ready for the solver. */
     val rack: String = "",
     /** Rack slots left to right; '?' marks a slot with no readable letter. */
@@ -904,6 +914,8 @@ private class CellRead(
     val startConfidence: Float,
     val fingerprintUsed: Boolean,
     val fingerprintName: String,
+    val fingerprintAgree: Int,
+    val fingerprintDisagree: Int,
 )
 
 /**
@@ -1036,6 +1048,8 @@ private fun classifyCells(
     // Fingerprint cross-check: only when every visible bonus agrees.
     var fingerprintUsed = false
     var fingerprintName = ""
+    var bestAgree = 0
+    var bestDisagree = 0
     for (kl in KnownLayouts.LAYOUTS) {
         if (kl.size != n) continue
         var agree = 0
@@ -1048,6 +1062,10 @@ private fun classifyCells(
                 else if (kl.bonuses[r][c] == bonusesArr[r][c]) agree++
                 else disagree++
             }
+        }
+        if (agree > bestAgree) {
+            bestAgree = agree
+            bestDisagree = disagree
         }
         // Adopt the layout when nothing detected contradicts it and the
         // agreement is overwhelming. A couple of "extra" detections (a
@@ -1101,6 +1119,8 @@ private fun classifyCells(
         startConfidence = startConfidence,
         fingerprintUsed = fingerprintUsed,
         fingerprintName = fingerprintName,
+        fingerprintAgree = bestAgree,
+        fingerprintDisagree = bestDisagree,
     )
 }
 
@@ -1134,6 +1154,8 @@ private fun assembleDetection(
     rackConfidence = rack.third,
     fingerprintUsed = cells.fingerprintUsed,
     fingerprintName = cells.fingerprintName,
+    fingerprintAgree = cells.fingerprintAgree,
+    fingerprintDisagree = cells.fingerprintDisagree,
 )
 
 /** The automatic rack search (stage 5), used by [detectBoard] only. */
