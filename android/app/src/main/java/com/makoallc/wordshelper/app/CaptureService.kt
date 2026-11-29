@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -25,7 +26,10 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import com.makoallc.wordshelper.core.CapturePlaneFacts
+import com.makoallc.wordshelper.core.Detection
 import com.makoallc.wordshelper.core.IntRect
+import com.makoallc.wordshelper.core.LiveReadDiagnostic
 import com.makoallc.wordshelper.core.RackSlot
 import com.makoallc.wordshelper.core.RackSlotState
 import com.makoallc.wordshelper.core.RasterImage
@@ -37,10 +41,13 @@ import com.makoallc.wordshelper.core.boardSignature
 import com.makoallc.wordshelper.core.defaultRackRect
 import com.makoallc.wordshelper.core.detectFramed
 import com.makoallc.wordshelper.core.isBlankFrame
+import com.makoallc.wordshelper.core.rackSlotDiagnostics
 import com.makoallc.wordshelper.core.rackStrings
 import com.makoallc.wordshelper.core.readFramedRack
 import com.makoallc.wordshelper.core.screenSignature
 import com.makoallc.wordshelper.core.withRack
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -73,6 +80,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  * If the captured frames come back black — the game may be blocking
  * capture with FLAG_SECURE — the service says so in plain words
  * ("Capture returned blank frames…") instead of failing silently.
+ *
+ * Every framed read at framing time also saves a live-read
+ * diagnostic bundle (issue #66): the converted frame's board and
+ * rack crops as PNGs plus a text report of the numbers the reader
+ * decided from (per-slot channel means and warm fractions under
+ * both channel interpretations, the capture plane's strides and
+ * raw bytes at the rack). Beta.24 and beta.25 failed identically
+ * on-device under opposite channel interpretations, so the next
+ * fix waits on measuring the actual device plane; the bundle is
+ * offered on the main screen like the crash report (issue #45).
+ * The diagnostic changes no detection behaviour.
  */
 class CaptureService : Service() {
 
@@ -475,14 +493,23 @@ class CaptureService : Service() {
     private var rackEmptyReframes = 0
 
     /** Runs on the first clean frame after the frames were confirmed. */
-    private fun finishFramingWithFrame(frame: RasterImage, pending: PendingFraming) {
+    private fun finishFramingWithFrame(
+        frame: RasterImage,
+        pending: PendingFraming,
+        planeFacts: CapturePlaneFacts?,
+    ) {
         val det = detectFramed(frame, pending.board, pending.size, pending.rack)
+        val slots = readFramedRack(frame, pending.rack)
+        // Measurement only (issue #66): whatever this read decided,
+        // save the pixels and numbers it decided from, so the next
+        // diagnosis works from the device's actual frame instead
+        // of a simulation. This changes nothing the read does.
+        saveLiveDiagnostic(frame, pending, det, planeFacts)
         if (!det.ok) {
             setStatus("The framed board area could not be read — try framing it again.")
             showFramingOverlay()
             return
         }
-        val slots = readFramedRack(frame, pending.rack)
         if (slots.all { it.state == RackSlotState.EMPTY } && rackEmptyReframes == 0) {
             // A framed rack with no tile in ANY slot is a mis-frame,
             // not a rack: in issue #59 the rack frame sat on the bar
@@ -503,7 +530,11 @@ class CaptureService : Service() {
         } else {
             showFramingOverlay()
             framingView?.showSlotsStage(slots)
-            setStatus("Check the rack slots in the overlay, then tap Solve.")
+            setStatus(
+                "Check the rack slots in the overlay, then tap Solve. " +
+                    "(A live-read diagnostic was saved — open Words Helper " +
+                    "to view or share it.)",
+            )
         }
     }
 
@@ -596,10 +627,15 @@ class CaptureService : Service() {
             val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 if (pipelineBusy.compareAndSet(false, true)) {
+                    // The plane facts must be captured from THIS
+                    // image, before it closes (issue #66): they are
+                    // the only record of what the device actually
+                    // delivered for the frame that gets read.
+                    val planeFacts = capturePlaneFacts(image)
                     val frame = imageToRaster(image)
                     pipeline.execute {
                         try {
-                            processFrame(frame)
+                            processFrame(frame, planeFacts)
                         } finally {
                             pipelineBusy.set(false)
                         }
@@ -661,7 +697,7 @@ class CaptureService : Service() {
 
     // ---- frame pipeline ----
 
-    private fun processFrame(frame: RasterImage) {
+    private fun processFrame(frame: RasterImage, planeFacts: CapturePlaneFacts?) {
         // While the framing overlay is up, the mirror shows the
         // overlay itself; frames feed nothing (issue #54).
         if (framingShowing) return
@@ -671,7 +707,7 @@ class CaptureService : Service() {
         if (pending != null) {
             pendingFraming = null
             latestFrame = frame
-            finishFramingWithFrame(frame, pending)
+            finishFramingWithFrame(frame, pending, planeFacts)
             return
         }
         if (isBlankFrame(frame)) {
@@ -821,6 +857,125 @@ class CaptureService : Service() {
         return RasterImage.fromCapturePlane(
             image.width, image.height, plane.buffer, plane.pixelStride, plane.rowStride,
         )
+    }
+
+    // ---- live-read diagnostic (issue #66) ----
+
+    /**
+     * Records the capture plane's own facts for [image] — strides,
+     * buffer size, and the raw bytes at the framed rack (its rows'
+     * first bytes and each slot centre's pixel bytes) — while the
+     * image is still open. Until now the plane's byte order and
+     * stride behaviour were only ever simulated; these are the
+     * measured values from the frame that is about to be read.
+     * When no framing is pending there is no rack to sample, and
+     * the facts carry strides and sizes only.
+     */
+    private fun capturePlaneFacts(image: Image): CapturePlaneFacts {
+        val plane = image.planes[0]
+        val buf = plane.buffer.duplicate()
+        val rowSamples = ArrayList<Pair<Int, String>>()
+        val centers = ArrayList<String>()
+        val rack = pendingFraming?.rack
+        if (rack != null && plane.pixelStride > 0 && plane.rowStride > 0) {
+            val leftX = rack.left.coerceIn(0, maxOf(0, image.width - 1))
+            val rows = listOf(
+                rack.top, (rack.top + rack.bottom) / 2, rack.bottom - 1,
+            )
+            for (y in rows) {
+                if (y in 0 until image.height) {
+                    planeHex(buf, y * plane.rowStride + leftX * plane.pixelStride,
+                        CapturePlaneFacts.SAMPLE_BYTES)?.let { rowSamples.add(y to it) }
+                }
+            }
+            val slotW = (rack.right - rack.left) / 7.0
+            val cy = (rack.top + rack.bottom) / 2
+            val byteCount = minOf(4, plane.pixelStride)
+            for (i in 0 until 7) {
+                val cx = (rack.left + slotW * (i + 0.5)).toInt()
+                if (cx in 0 until image.width && cy in 0 until image.height) {
+                    planeHex(buf, cy * plane.rowStride + cx * plane.pixelStride,
+                        byteCount)?.let { centers.add(it) }
+                }
+            }
+        }
+        return CapturePlaneFacts(
+            imageWidth = image.width,
+            imageHeight = image.height,
+            pixelStride = plane.pixelStride,
+            rowStride = plane.rowStride,
+            bufferCapacity = plane.buffer.capacity(),
+            rackRowSamples = rowSamples,
+            slotCenterBytes = centers,
+        )
+    }
+
+    /** [count] bytes of [buf] at [offset] as lowercase hex, or null out of range. */
+    private fun planeHex(buf: ByteBuffer, offset: Int, count: Int): String? {
+        if (offset < 0 || count <= 0 || offset + count > buf.capacity()) return null
+        val sb = StringBuilder()
+        for (k in 0 until count) {
+            if (k > 0) sb.append(' ')
+            sb.append(String.format("%02x", buf.get(offset + k).toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Saves the diagnostic bundle for one framed read (issue #66):
+     * the report computed from the very raster the reader used,
+     * plus the board and rack crops of that raster as lossless
+     * PNGs. Runs on the pipeline thread; a failure here must never
+     * break the read it measures, so it is fully guarded.
+     */
+    private fun saveLiveDiagnostic(
+        frame: RasterImage,
+        pending: PendingFraming,
+        det: Detection,
+        planeFacts: CapturePlaneFacts?,
+    ) {
+        try {
+            val report = LiveReadDiagnostic(
+                timestampMillis = System.currentTimeMillis(),
+                appVersion = WordsHelperApp.versionLabel(),
+                device = WordsHelperApp.deviceLabel(),
+                androidVersion = WordsHelperApp.androidLabel(),
+                frameWidth = frame.width,
+                frameHeight = frame.height,
+                boardRect = pending.board,
+                boardSize = pending.size,
+                rackRect = pending.rack,
+                detection = det,
+                slots = rackSlotDiagnostics(frame, pending.rack),
+                plane = planeFacts,
+            ).format()
+            val full = Bitmap.createBitmap(
+                frame.pixels, frame.width, frame.height, Bitmap.Config.ARGB_8888,
+            )
+            WordsHelperApp.liveDiagnosticStore.save(
+                report,
+                rackPng = cropPngBytes(full, pending.rack),
+                boardPng = cropPngBytes(full, pending.board),
+            )
+        } catch (e: Exception) {
+            // Diagnostics are best-effort: the read itself already
+            // happened and its outcome stands either way.
+        }
+    }
+
+    /** The [r] region of [full] as lossless PNG bytes, clamped to the bitmap. */
+    private fun cropPngBytes(full: Bitmap, r: IntRect): ByteArray? {
+        val left = r.left.coerceIn(0, full.width - 1)
+        val top = r.top.coerceIn(0, full.height - 1)
+        val w = (r.right - r.left).coerceIn(1, full.width - left)
+        val h = (r.bottom - r.top).coerceIn(1, full.height - top)
+        val crop = Bitmap.createBitmap(full, left, top, w, h)
+        val out = ByteArrayOutputStream()
+        return if (crop.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+            out.toByteArray()
+        } else {
+            null
+        }
     }
 
     // ---- overlay ----
