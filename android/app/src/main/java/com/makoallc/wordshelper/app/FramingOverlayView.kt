@@ -11,6 +11,7 @@ import com.makoallc.wordshelper.core.IntRect
 import com.makoallc.wordshelper.core.RackSlot
 import com.makoallc.wordshelper.core.RackSlotState
 import com.makoallc.wordshelper.core.defaultRackRect
+import com.makoallc.wordshelper.core.shifted
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -20,9 +21,22 @@ import kotlin.math.roundToInt
  * window shown directly over the running game. The board frame
  * (with live grid lines) and the rack frame (7 slot dividers) are
  * dragged over the real board and rack underneath — no still image
- * is involved, so there is no letterboxing and no shade problem,
- * and the rectangles live in display coordinates, the same space
- * as the capture frames and the suggestion overlay.
+ * is involved, so there is no letterboxing and no shade problem.
+ *
+ * Coordinate spaces (issue #68): everything outside this view —
+ * the service's stored frames, the capture frames, the reader —
+ * lives in DISPLAY coordinates. Everything inside this view
+ * (drawing, dragging) lives in VIEW coordinates, and the two are
+ * offset by this view's on-screen origin: on Brandon's S25 the
+ * overlay window's top is inset ~102px from the display top
+ * (status-bar/cutout strip) despite FLAG_LAYOUT_IN_SCREEN, so a
+ * frame the user placed on the tiles at display y 1846 has view
+ * y 1744. Until issue #68 the view's rects were stored unconverted
+ * and every live framed read ran ~102px too high. The conversion
+ * happens exactly at the boundaries: [setup] takes display
+ * coordinates, the Confirm callback reports display coordinates,
+ * and [refreshOrigin] keeps the frames' display positions stable
+ * when the measured origin changes (e.g. at first layout).
  *
  * Stage FRAME: drag inside a frame to move it, drag its handles to
  * resize; tap the other frame to make it active. The control bar
@@ -49,7 +63,47 @@ class FramingOverlayView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
 
-    // ---- FRAME stage state (display pixels) ----
+    // ---- coordinate space (issue #68) ----
+    /**
+     * This view's on-screen origin: display = view + origin.
+     * Measured with [getLocationOnScreen]; (0, 0) until the first
+     * layout, and on any device whose overlay window really does
+     * sit at the display origin.
+     */
+    private var originX = 0
+    private var originY = 0
+
+    /** The measured on-screen origin, for the live-read diagnostic. */
+    fun measuredOrigin(): IntArray = intArrayOf(originX, originY)
+
+    /**
+     * Re-measures the on-screen origin; if it changed, the frames
+     * shift by the difference so their DISPLAY positions — the
+     * only thing the user has placed by eye — stay exactly where
+     * they were. Runs at layout (the first layout is what turns
+     * the (0, 0) placeholder into the real origin) and again at
+     * Confirm, so the reported rects use the freshest value.
+     */
+    private fun refreshOrigin() {
+        val loc = IntArray(2)
+        getLocationOnScreen(loc)
+        val dx = originX - loc[0]
+        val dy = originY - loc[1]
+        if (dx != 0 || dy != 0) {
+            boardRect.offset(dx.toFloat(), dy.toFloat())
+            rackRect.offset(dx.toFloat(), dy.toFloat())
+            originX = loc[0]
+            originY = loc[1]
+            invalidate()
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        refreshOrigin()
+    }
+
+    // ---- FRAME stage state (view pixels; display = view + origin) ----
     private val boardRect = RectF()
     private val rackRect = RectF()
     private var hasRack = true
@@ -69,6 +123,13 @@ class FramingOverlayView(context: Context) : View(context) {
     // ---- SLOTS stage state ----
     private val slotStates = MutableList(7) { RackSlot(RackSlotState.EMPTY) }
 
+    /**
+     * Seeds the frames. [board] and [rack] are DISPLAY coordinates
+     * (the space the service stores and the reader uses); they are
+     * converted to view coordinates here, and [refreshOrigin]
+     * re-corrects them when the first layout measures the real
+     * origin (setup runs before the view is added to the window).
+     */
     fun setup(
         board: IntRect,
         size: Int,
@@ -76,14 +137,16 @@ class FramingOverlayView(context: Context) : View(context) {
         rackEnabled: Boolean,
         rackPlaced: Boolean = false,
     ) {
+        val b = board.shifted(-originX, -originY)
         boardRect.set(
-            board.left.toFloat(), board.top.toFloat(),
-            board.right.toFloat(), board.bottom.toFloat(),
+            b.left.toFloat(), b.top.toFloat(),
+            b.right.toFloat(), b.bottom.toFloat(),
         )
         if (rack != null) {
+            val r = rack.shifted(-originX, -originY)
             rackRect.set(
-                rack.left.toFloat(), rack.top.toFloat(),
-                rack.right.toFloat(), rack.bottom.toFloat(),
+                r.left.toFloat(), r.top.toFloat(),
+                r.right.toFloat(), r.bottom.toFloat(),
             )
         }
         hasRack = rackEnabled
@@ -464,10 +527,14 @@ class FramingOverlayView(context: Context) : View(context) {
                 return
             }
             "confirm" -> {
+                // Report the frames in DISPLAY coordinates — the
+                // frame as it stands on the display at Confirm is
+                // the rect the reader must use (issue #68).
+                refreshOrigin()
                 onConfirm?.invoke(
-                    boardRect.toIntRect(),
+                    boardRect.toIntRect().shifted(originX, originY),
                     gridSize,
-                    if (hasRack) rackRect.toIntRect() else null,
+                    if (hasRack) rackRect.toIntRect().shifted(originX, originY) else null,
                 )
                 return
             }

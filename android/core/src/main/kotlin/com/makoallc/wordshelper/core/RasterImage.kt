@@ -21,17 +21,28 @@ class RasterImage(val width: Int, val height: Int, val pixels: IntArray) {
         /**
          * Converts one captured frame's image plane (the Android
          * ImageReader plane behind a MediaProjection) to a raster.
-         * The reader is created for PixelFormat.RGBA_8888, but on
-         * Brandon's S25 the delivered plane bytes are in B, G, R, A
-         * order (issue #64, measured): interpreting them as
-         * R, G, B, A swapped red and blue for the whole live path,
-         * and because the detector's rack tile-presence key is
-         * red-minus-blue ("warm"), every live rack slot read as
-         * EMPTY on a full rack while the same frames read exactly
-         * through the screenshot path (which never uses this
-         * conversion). The harness reproduction is pinned in
-         * CapturePlaneConversionTest: this byte order over the
-         * measured frames is what makes the live read exact.
+         * The reader is created for PixelFormat.RGBA_8888 and the
+         * delivered plane bytes are in R, G, B, A order — measured
+         * on the device, not inferred (issue #66's diagnostic
+         * bundle, 2026-11-28): the raw plane bytes at a yellow rack
+         * tile are `ff c1 07 ff` = (255, 193, 7), the game's yellow,
+         * which only an R, G, B, A reading produces.
+         *
+         * History, plainly: issue #64 flipped this conversion to
+         * B, G, R, A on the strength of a simulation that showed a
+         * channel swap was *sufficient* to reproduce the all-EMPTY
+         * live rack; the device measurement in issue #66 refuted
+         * it (beta.24's RGBA reading and beta.25/26's BGRA reading
+         * failed identically on-device, and the bundle's raw bytes
+         * settle the order directly). The empty live rack's actual
+         * cause was geometric — the framed rects were stored in
+         * overlay-view coordinates against capture frames in
+         * display coordinates (issue #68) — and with correct
+         * colours the misplaced rack still read EMPTY (warm
+         * fraction 0.32-0.41 < 0.5 in the bundle report), which is
+         * why neither channel order ever worked live. The byte
+         * order is pinned per-pixel in CapturePlaneConversionTest,
+         * including the measured `ff c1 07 ff` pattern.
          * [pixelStride] / [rowStride] are the plane's own values;
          * row padding is skipped, never read as pixels.
          */
@@ -49,9 +60,9 @@ class RasterImage(val width: Int, val height: Int, val pixels: IntArray) {
                 buffer.get(row, 0, minOf(rowStride, buffer.remaining()))
                 for (x in 0 until width) {
                     val o = x * pixelStride
-                    val b = row[o].toInt() and 0xFF
+                    val r = row[o].toInt() and 0xFF
                     val g = row[o + 1].toInt() and 0xFF
-                    val r = row[o + 2].toInt() and 0xFF
+                    val b = row[o + 2].toInt() and 0xFF
                     val a = if (pixelStride >= 4) row[o + 3].toInt() and 0xFF else 0xFF
                     px[y * width + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                 }

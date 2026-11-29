@@ -79,6 +79,25 @@ class LiveFramingTest {
         assertTrue("rack ends below the letters", rack.bottom >= 2017)
     }
 
+    @Test
+    fun shiftedRectsConvertBetweenViewAndDisplayCoordinates() {
+        // Issue #68, measured from the issue #66 bundle on the
+        // 1080x2340 S25: the framing overlay's on-screen origin was
+        // (0, ~102). The rack rect the app stored was (0,1744)-
+        // (1079,1908) in view coordinates; the frame as displayed
+        // (and as drawn in the read frame itself) sat at +(0,102),
+        // on the tiles. Storing the view rect against capture
+        // frames is what put the read on the bar above the rack.
+        val storedRack = IntRect(0, 1744, 1079, 1908)
+        val displayedRack = storedRack.shifted(0, 102)
+        assertEquals(IntRect(0, 1846, 1079, 2010), displayedRack)
+        // The conversion round-trips exactly, and a zero origin
+        // (a device whose overlay window sits at the display
+        // origin) is the identity.
+        assertEquals(storedRack, displayedRack.shifted(0, -102))
+        assertEquals(storedRack, storedRack.shifted(0, 0))
+    }
+
     private fun image(w: Int, h: Int, argb: (Int, Int) -> Int): RasterImage {
         val px = IntArray(w * h)
         for (y in 0 until h) for (x in 0 until w) px[y * w + x] = argb(x, y)
