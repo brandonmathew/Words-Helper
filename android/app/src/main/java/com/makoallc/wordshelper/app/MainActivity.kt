@@ -41,7 +41,6 @@ import com.makoallc.wordshelper.core.detectFramed
 import com.makoallc.wordshelper.core.rackStrings
 import com.makoallc.wordshelper.core.readFramedRack
 import com.makoallc.wordshelper.core.withRack
-import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -63,14 +62,12 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var updateText: TextView
-    private lateinit var installButton: Button
     private lateinit var frameButton: Button
     private lateinit var analyzeButton: Button
     private lateinit var shotImage: ImageView
     private lateinit var overlay: BoardOverlayView
     private lateinit var resultText: TextView
     private lateinit var shotFrame: FrameLayout
-    private var pendingApk: File? = null
 
     // ---- manual framing (issue #50) ----
     private lateinit var frameView: BoardFrameView
@@ -371,14 +368,6 @@ class MainActivity : ComponentActivity() {
         val checkBtn = Button(this).apply { text = "Check for updates" }
         checkBtn.setOnClickListener { checkForUpdates() }
         column.addView(checkBtn)
-        installButton = Button(this).apply {
-            text = "Install update"
-            visibility = View.GONE
-        }
-        installButton.setOnClickListener {
-            pendingApk?.let { startActivity(AppUpdater.installIntent(this, it)) }
-        }
-        column.addView(installButton)
 
         setContentView(root)
         checkForUpdates()
@@ -765,7 +754,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkForUpdates() {
-        installButton.visibility = View.GONE
         AppUpdater.check(this, channel()) { status ->
             runOnUiThread {
                 when (status) {
@@ -774,9 +762,14 @@ class MainActivity : ComponentActivity() {
                     is UpdateStatus.Downloading ->
                         updateText.text = "Downloading ${status.version}: ${status.percent}%"
                     is UpdateStatus.ReadyToInstall -> {
-                        pendingApk = status.apk
-                        updateText.text = "Update ${status.version} ready to install"
-                        installButton.visibility = View.VISIBLE
+                        // No in-app Install button (issue #60): the
+                        // download is SHA-256-verified already, so the
+                        // system installer launches at once. The only
+                        // tap left is the Android installer's own —
+                        // a sideloaded app cannot install silently.
+                        updateText.text =
+                            "Update ${status.version} verified — installing…"
+                        startActivity(AppUpdater.installIntent(this, status.apk))
                     }
                     is UpdateStatus.Failed -> updateText.text = status.message
                 }
