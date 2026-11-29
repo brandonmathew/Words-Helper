@@ -189,6 +189,16 @@ fun analyzeImage(img: RasterImage, dicts: DictionarySet): Analysis {
             message = "No board could be found in this image.",
         )
     }
+    return analyzeDetection(detection, dicts)
+}
+
+/**
+ * The profile -> solve half of [analyzeImage], for callers that
+ * already hold a [Detection] (the live loop detects once per frame
+ * for its settle tracking and solves the settled detection).
+ */
+fun analyzeDetection(detection: Detection, dicts: DictionarySet): Analysis {
+    require(detection.ok) { "analyzeDetection needs a successful detection" }
     val profile = profileForDetection(detection)
     var rackUnreadable = 0
     for (ch in detection.rackDisplay) if (ch == '?') rackUnreadable++

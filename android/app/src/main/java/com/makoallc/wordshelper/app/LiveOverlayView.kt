@@ -1,0 +1,131 @@
+package com.makoallc.wordshelper.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
+import com.makoallc.wordshelper.core.Detection
+import com.makoallc.wordshelper.core.Move
+import com.makoallc.wordshelper.core.RectD
+import com.makoallc.wordshelper.core.boardRectImage
+import com.makoallc.wordshelper.core.cellRectImage
+import com.makoallc.wordshelper.core.imageToScreen
+
+/**
+ * The live overlay: a full-display window the capture service draws
+ * the current suggestion into — the move's cells highlighted on the
+ * board plus a "WORD · NN pts" label. The window is created with
+ * FLAG_NOT_TOUCHABLE / FLAG_NOT_FOCUSABLE, so every touch passes
+ * through to the game: the overlay only ever shows the move, it never
+ * plays it.
+ *
+ * Coordinates: the core maps detection rects from capture-frame space
+ * to screen space (the display rect at the origin); this view draws
+ * in that same screen space because it covers the whole display.
+ */
+class LiveOverlayView(context: Context) : View(context) {
+
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private var displayWidth = 0
+    private var displayHeight = 0
+    private var detection: Detection? = null
+    private var move: Move? = null
+
+    private val cellFill = Paint().apply {
+        color = Color.argb(120, 76, 175, 80)
+        style = Paint.Style.FILL
+    }
+    private val cellEdge = Paint().apply {
+        color = Color.rgb(46, 125, 50)
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+        isAntiAlias = true
+    }
+    private val boardEdge = Paint().apply {
+        color = Color.rgb(255, 193, 7)
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        isAntiAlias = true
+    }
+    private val labelBg = Paint().apply {
+        color = Color.argb(225, 27, 94, 32)
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+    private val labelText = Paint().apply {
+        color = Color.WHITE
+        textSize = 52f
+        isAntiAlias = true
+        isFakeBoldText = true
+    }
+
+    fun showSolution(
+        frameWidth: Int,
+        frameHeight: Int,
+        displayWidth: Int,
+        displayHeight: Int,
+        detection: Detection,
+        move: Move?,
+    ) {
+        this.frameWidth = frameWidth
+        this.frameHeight = frameHeight
+        this.displayWidth = displayWidth
+        this.displayHeight = displayHeight
+        this.detection = detection
+        this.move = move
+        postInvalidate()
+    }
+
+    fun clearSolution() {
+        detection = null
+        move = null
+        postInvalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val det = detection ?: return
+        if (!det.ok || frameWidth <= 0 || frameHeight <= 0) return
+        val screen = RectD(0.0, 0.0, displayWidth.toDouble(), displayHeight.toDouble())
+        fun map(r: RectD): RectF {
+            val s = imageToScreen(r, frameWidth, frameHeight, screen)
+            return RectF(s.x0.toFloat(), s.y0.toFloat(), s.x1.toFloat(), s.y1.toFloat())
+        }
+
+        val board = map(boardRectImage(det))
+        canvas.drawRect(board, boardEdge)
+
+        val mv = move ?: return
+        for (r in mv.startRow..mv.endRow) {
+            for (c in mv.startCol..mv.endCol) {
+                val cell = map(cellRectImage(det, r, c))
+                canvas.drawRect(cell, cellFill)
+                canvas.drawRect(cell, cellEdge)
+            }
+        }
+
+        // Label: above the board when there is room, else below it,
+        // else inside the top edge.
+        val text = "${mv.word} · ${mv.score} pts"
+        val tw = labelText.measureText(text)
+        val padX = 28f
+        val padY = 18f
+        val th = labelText.textSize
+        val labelW = tw + padX * 2
+        val labelH = th + padY * 2
+        var lx = board.left
+        if (lx + labelW > displayWidth) lx = displayWidth - labelW
+        if (lx < 0f) lx = 0f
+        var ly = board.top - labelH - 12f
+        if (ly < 0f) {
+            ly = board.bottom + 12f
+            if (ly + labelH > displayHeight) ly = board.top + 12f
+        }
+        val bg = RectF(lx, ly, lx + labelW, ly + labelH)
+        canvas.drawRoundRect(bg, 18f, 18f, labelBg)
+        canvas.drawText(text, lx + padX, ly + padY + th * 0.85f, labelText)
+    }
+}

@@ -1,9 +1,14 @@
 package com.makoallc.wordshelper.app
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -16,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import com.makoallc.wordshelper.core.Analysis
 import com.makoallc.wordshelper.core.AnalysisStatus
 import com.makoallc.wordshelper.core.Move
@@ -26,9 +32,9 @@ import java.util.concurrent.Executors
 
 /**
  * Start screen: app identity, version, update channel and the updater,
- * plus the Stage 2 screenshot flow — pick a screenshot and the app
- * detects the board, reads the rack, and shows the best move on the
- * image. Live capture arrives in Stage 3.
+ * the Stage 2 screenshot flow (pick a screenshot; the board, rack and
+ * best move are shown on the image), and the Stage 3/4 live capture
+ * controls (Start/Stop/Rescan for CaptureService).
  */
 class MainActivity : ComponentActivity() {
 
@@ -48,6 +54,21 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) analyzeScreenshot(uri)
         }
+
+    private val captureConsent =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode == RESULT_OK && data != null) {
+                ContextCompat.startForegroundService(
+                    this, CaptureService.startIntent(this, result.resultCode, data),
+                )
+            } else {
+                statusText.text = "Screen capture was not granted, so live capture is off."
+            }
+        }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private fun channel(): UpdateChannel {
         val saved = prefs.getString("channel", null)
@@ -148,22 +169,29 @@ class MainActivity : ComponentActivity() {
         column.addView(resultText)
 
         statusText = TextView(this).apply {
-            text = "Live capture arrives in a later stage."
+            text = CaptureService.lastStatus
             textSize = 15f
             gravity = Gravity.CENTER
             setPadding(0, 32, 0, 8)
         }
         column.addView(statusText)
-        val startBtn = Button(this).apply { text = "Start" }
+        val startBtn = Button(this).apply { text = "Start live capture" }
         val stopBtn = Button(this).apply { text = "Stop" }
-        startBtn.setOnClickListener {
-            statusText.text = "Live capture arrives in a later stage."
-        }
+        val rescanBtn = Button(this).apply { text = "Rescan" }
+        startBtn.setOnClickListener { startLiveCapture() }
         stopBtn.setOnClickListener {
-            statusText.text = "Live capture arrives in a later stage."
+            startService(CaptureService.stopIntent(this))
+        }
+        rescanBtn.setOnClickListener {
+            if (CaptureService.running) {
+                startService(CaptureService.rescanIntent(this))
+            } else {
+                statusText.text = "Live capture is off — start it first, then Rescan re-reads the board."
+            }
         }
         column.addView(startBtn)
         column.addView(stopBtn)
+        column.addView(rescanBtn)
 
         updateText = TextView(this).apply {
             text = ""
@@ -254,6 +282,53 @@ class MainActivity : ComponentActivity() {
             }
         }
         return sb.toString()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CaptureService.statusListener = { text ->
+            runOnUiThread { statusText.text = text }
+        }
+        statusText.text = CaptureService.lastStatus
+    }
+
+    override fun onPause() {
+        CaptureService.statusListener = null
+        super.onPause()
+    }
+
+    /**
+     * Start flow for live capture: the overlay permission first (the
+     * system settings screen grants it), then the notification
+     * permission (Android 13+), then Android's screen-capture consent
+     * prompt — the service only starts with a granted consent result.
+     */
+    private fun startLiveCapture() {
+        if (CaptureService.running) {
+            statusText.text = CaptureService.lastStatus
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            statusText.text =
+                "First, allow Words Helper to draw over other apps — the suggestion " +
+                    "overlay needs it. Then come back and tap Start again."
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        statusText.text = "Grant screen capture to start watching the game…"
+        captureConsent.launch(manager.createScreenCaptureIntent())
     }
 
     private fun placementText(mv: Move): String {
