@@ -99,6 +99,10 @@ jobs:
           WH_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           WH_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :core:test :app:assembleRelease
+      # Issue #47 guard: never publish an APK whose manifest names a
+      # component class that is missing from the dex (launch crash).
+      - name: Verify manifest component classes exist in the APK
+        run: python3 android/tools/check_apk_manifest.py android/app/build/outputs/apk/release/app-release.apk
       - name: Package APK asset
         run: |
           mkdir -p dist
