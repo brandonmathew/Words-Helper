@@ -234,6 +234,27 @@ def main():
         tiles[(4 + i, 7)] = ch
     render("synth-scrabble-15-chrome", DARK, 15, scr_bonuses, scr_start,
            tiles, "EAATDKO", 17, "full", chrome=True)
+
+    # Letter-classifier generalisation fixture (issue #37): rendered in
+    # Roboto Slab Bold (Google Fonts, OFL), a family the classifier's
+    # training manifest holds out entirely, so this fixture keeps
+    # measuring font generalisation in CI. Skipped when the font is not
+    # available locally (the committed PNG/JSON are the test inputs).
+    global FONT
+    heldout_font = os.environ.get(
+        "WH_HELDOUT_FONT",
+        os.path.expanduser("~/.cache/words-helper-fonts/RobotoSlab-Bold.ttf"))
+    if os.path.exists(heldout_font):
+        saved = FONT
+        FONT = heldout_font
+        tiles = {}
+        for i, ch in enumerate("STONE"):
+            tiles[(4 + i, 7)] = ch
+        render("synth-scrabble-15-heldout", DARK, 15, scr_bonuses, scr_start,
+               tiles, "BRIGHTS", 19, "full")
+        FONT = saved
+    else:
+        print(f"note: held-out font not found, skipping heldout fixture ({heldout_font})")
     return 0
 
 

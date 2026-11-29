@@ -8,14 +8,14 @@
 //   2. Classify each cell from its interior: start marker (purple '+'),
 //      tile (one dominant glyph) vs bonus cell (colour family + the
 //      printed DL/TL/DW/TW label's first letter) vs plain empty.
-//   3. Read tile letters by template matching (glyph_templates.h).
+//   3. Read tile letters with the trained classifier (glyph_model.h).
 //   4. Complete cells the image cannot show (tiles cover their bonus)
 //      from a known-layout fingerprint when no visible bonus contradicts
 //      it and agreement is overwhelming; otherwise leave them unknown.
 //   5. Find the rack as a row of tile-coloured squares below the board
 //      and read its letters the same way.
 #include "detect.h"
-#include "glyph_templates.h"
+#include "glyph_model.h"
 #include "known_layouts.h"
 
 #include <algorithm>
@@ -393,7 +393,7 @@ Mask contrastInk(const Crop& c, double thr = 75.0) {
 
 // Fit the mask's ink bbox into a 48x48 canvas preserving aspect (bilinear
 // resample, ink threshold at 100/255) - the same normalisation the
-// templates in glyph_templates.h were generated with.
+// classifier's training glyphs were generated with.
 Mask normalizeGlyph(const Mask& m) {
     Mask out; out.w = 48; out.h = 48; out.a.assign(48 * 48, 0);
     int x0 = m.w, y0 = m.h, x1 = -1, y1 = -1;
@@ -427,25 +427,50 @@ Mask normalizeGlyph(const Mask& m) {
     return out;
 }
 
-double maskIou(const Mask& a, const uint64_t rows[48]) {
-    long inter = 0, uni = 0;
-    for (int y = 0; y < 48; ++y) {
-        uint64_t t = rows[y];
-        for (int x = 0; x < 48; ++x) {
-            bool av = a.at(x, y);
-            bool bv = (t >> (47 - x)) & 1ULL;
-            if (av && bv) inter++;
-            if (av || bv) uni++;
-        }
-    }
-    return uni ? (double)inter / (double)uni : 0.0;
-}
-
 struct LetterRead {
     bool ok = false;
     char letter = 0;
-    float score = 0; // best IoU
+    float score = 0; // classifier probability of the winning letter
 };
+
+// ---------------- letter classifier ----------------
+
+// Trained MLP over the normalised 48x48 glyph mask (see
+// windows/docs/letter-classifier.md and windows/tools/
+// train_classifier.py). Weights live in glyph_model.h; inference is a
+// sparse first layer (only ink pixels contribute), a ReLU hidden
+// layer, and a softmax. This replaces the old template matching plus
+// per-pair structural arbitration wholesale: there is no second
+// decision stage that could override the classifier.
+int classifyGlyph(const Mask& nm, float* probOut) {
+    using namespace glyph_model;
+    float h[kHidden];
+    for (int j = 0; j < kHidden; ++j) h[j] = kB1[j];
+    for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 48; ++x)
+            if (nm.at(x, y)) {
+                const float* w = &kW1[(size_t)(y * 48 + x) * kHidden];
+                for (int j = 0; j < kHidden; ++j) h[j] += w[j];
+            }
+    for (int j = 0; j < kHidden; ++j)
+        if (h[j] < 0) h[j] = 0;
+    float logits[26];
+    float mx = -1e30f;
+    for (int c = 0; c < 26; ++c) {
+        float acc = kB2[c];
+        for (int j = 0; j < kHidden; ++j) acc += h[j] * kW2[(size_t)j * 26 + c];
+        logits[c] = acc;
+        if (acc > mx) mx = acc;
+    }
+    int best = 0;
+    double sum = 0;
+    for (int c = 0; c < 26; ++c) {
+        if (logits[c] > logits[best]) best = c;
+        sum += std::exp((double)logits[c] - mx);
+    }
+    if (probOut) *probOut = (float)(std::exp((double)logits[best] - mx) / sum);
+    return best;
+}
 
 // Reads one tile glyph: the largest contrast-ink component of the crop.
 LetterRead readLetter(const Crop& crop) {
@@ -457,47 +482,11 @@ LetterRead readLetter(const Crop& crop) {
     for (const Component& c : comps) if (c.area > best->area) best = &c;
     if (best->area < 0.02 * crop.w * crop.h) return out;
     Mask nm = normalizeGlyph(best->mask);
-    double scores[26] = {0};
-    for (const auto& t : glyph_templates::kGlyphTemplates) {
-        double s = maskIou(nm, t.rows);
-        int idx = t.letter - 'A';
-        if (s > scores[idx]) scores[idx] = s;
-    }
-    // Structural features of the glyph, measured on its own bounding
-    // box. The arbitration in arbitrateLetter decides the confusable
-    // pairs from these, because small or anti-aliased glyphs - and tile
-    // fonts outside the template set - blur the template scores
-    // together.
-    const Component& g = *best;
-    int bw = g.width(), bh = g.height();
-    int bandW = std::max(1, (int)std::lround(bw * 0.18));
-    int stemRows = 0;
-    for (int y = g.y0; y <= g.y1; ++y) {
-        bool any = false;
-        for (int x = g.x0; x < g.x0 + bandW && !any; ++x) any = g.mask.at(x, y);
-        stemRows += any ? 1 : 0;
-    }
-    double stem = bh ? (double)stemRows / (double)bh : 0.0;
-    int ly = g.y0 + (int)(bh * 0.78), lx = g.x0 + (int)(bw * 0.45);
-    long legInk = 0, legArea = 0;
-    for (int y = ly; y <= g.y1; ++y)
-        for (int x = lx; x <= g.x1; ++x) { legArea++; if (g.mask.at(x, y)) legInk++; }
-    double leg = legArea ? (double)legInk / (double)legArea : 0.0;
-    double hw = bw ? (double)bh / (double)bw : 1.0;
-    int ry0 = g.y0 + (int)(bh * 0.35), ry1 = g.y0 + (int)(bh * 0.65);
-    int bandX = g.x1 - bandW + 1;
-    int midRows = 0, midHit = 0;
-    for (int y = ry0; y <= ry1; ++y) {
-        ++midRows;
-        bool any = false;
-        for (int x = bandX; x <= g.x1 && !any; ++x) any = g.mask.at(x, y);
-        midHit += any ? 1 : 0;
-    }
-    double rightMid = midRows ? (double)midHit / (double)midRows : 0.0;
-    char letter = arbitrateLetter(scores, stem, leg, hw, rightMid);
+    float prob = 0;
+    int idx = classifyGlyph(nm, &prob);
     out.ok = true;
-    out.letter = letter;
-    out.score = (float)scores[letter - 'A'];
+    out.letter = (char)('A' + idx);
+    out.score = prob;
     return out;
 }
 
@@ -707,60 +696,6 @@ std::vector<std::pair<Crop, float>> rackTiles(const FImage& img, const std::vect
 }
 
 } // namespace
-
-// ---------------- letter arbitration ----------------
-
-// Decides the final letter from the template scores plus the glyph's
-// structural features. Template matching alone confuses letter pairs
-// whose shapes converge in a tile font outside the template set
-// (issue #25: a PlayScrabble S matched the B templates better than its
-// own, and its C matched O better than C). The structural features
-// below separate those pairs on every glyph measured - all template
-// glyphs and every tile of the real frames - with a wide margin, and
-// each rule only fires when the pair's template scores are close, so
-// a clear template win is trusted as-is.
-char arbitrateLetter(const double scores[26], double stem, double leg,
-                     double hw, double rightMid) {
-    int bi = 0;
-    for (int i = 1; i < 26; ++i) if (scores[i] > scores[bi]) bi = i;
-    char letter = (char)('A' + bi);
-    auto within = [&](char ch, double win) { return scores[ch - 'A'] >= scores[bi] - win; };
-    // {S, B}: B carries a straight stem down the whole left edge, so
-    // every glyph row has ink in the left band (coverage 1.00 for every
-    // template B and every measured real B); S is two curves and never
-    // reaches that (0.59-0.80 measured). The stem decides.
-    if ((letter == 'S' || letter == 'B') && within(letter == 'S' ? 'B' : 'S', 0.12)) {
-        letter = stem >= 0.90 ? 'B' : 'S';
-    }
-    // {C, O}: O is a closed ring, so its middle rows always carry ink
-    // in the right band (1.00 for every template O and every measured
-    // real O); C is open on the right (0.00 for every template C, 0.43
-    // for the measured real C whose template scores favoured O). An
-    // in-between value is ambiguous (a G, say) and keeps the winner.
-    if ((letter == 'C' || letter == 'O') && within(letter == 'C' ? 'O' : 'C', 0.12)) {
-        if (rightMid <= 0.55) letter = 'C';
-        else if (rightMid >= 0.85) letter = 'O';
-    }
-    // {O, P, Q, R}: decided by structural features of the glyph itself:
-    //   - left-stem coverage: P and R carry a straight stem down the
-    //     left edge, so nearly every glyph row has ink in the left band;
-    //     the curved bowls of O and Q touch the band far less.
-    //   - leg-strip ink (bottom rows, right of centre): R's leg lands
-    //     there; P's lower right is empty.
-    //   - height/width: Q's tail drops below its bowl, making the glyph
-    //     measurably taller for its width than O.
-    // Arbitration only chooses among set members whose template scores
-    // are close to the winner's: a clear template win (an exact-font
-    // glyph) is trusted as-is.
-    if (letter == 'O' || letter == 'P' || letter == 'Q' || letter == 'R') {
-        auto close = [&](char ch) { return scores[ch - 'A'] >= scores[bi] - 0.06; };
-        char decided;
-        if (stem >= 0.90) decided = leg < 0.15 ? 'P' : 'R';
-        else decided = (hw >= 1.24 && stem <= 0.85) ? 'Q' : 'O';
-        if (decided != letter && close(decided)) letter = decided;
-    }
-    return letter;
-}
 
 // ---------------- main entry ----------------
 
