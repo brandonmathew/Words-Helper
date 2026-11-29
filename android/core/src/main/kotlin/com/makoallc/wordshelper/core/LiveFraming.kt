@@ -1,6 +1,31 @@
 package com.makoallc.wordshelper.core
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * A sensible starting rack frame: just under the framed board,
+ * sized from the board. The proportions are measured on the
+ * standard Words With Friends layout (Brandon's frame,
+ * 2026-11-28): the rack tiles start about 0.15 board-heights
+ * below the board's bottom edge (the "letters left" bar sits in
+ * between) and stand about 0.18 board-heights tall. It is only a
+ * starting guess — the user drags it onto the real rack — but it
+ * must start ON the tiles: the previous guess (gap 0.09, height
+ * 0.16) combined with the live flow anchoring it to the
+ * un-dragged default board landed it on the bar above the rack,
+ * where it read as seven empty slots (issue #59).
+ */
+fun defaultRackRect(board: IntRect, displayHeight: Int): IntRect {
+    val boardH = (board.bottom - board.top).toDouble()
+    val rackH = maxOf(36.0, boardH * 0.18)
+    var top = board.bottom + boardH * 0.15
+    if (top + rackH > displayHeight) top = displayHeight - rackH
+    if (top < 0) top = 0.0
+    return IntRect(
+        board.left, top.roundToInt(), board.right, (top + rackH).roundToInt(),
+    )
+}
 
 /**
  * Live-framing support (issues #54/#57): screen-settle signatures
