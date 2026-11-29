@@ -106,6 +106,10 @@ class CaptureService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // The crash handler normally installs in WordsHelperApp.onCreate;
+        // installing here too (idempotent) keeps the capture path covered
+        // whatever order components start in (issue #45).
+        WordsHelperApp.installCrashHandler()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Live capture", NotificationManager.IMPORTANCE_LOW)

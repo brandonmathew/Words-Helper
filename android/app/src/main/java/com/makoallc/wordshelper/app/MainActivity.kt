@@ -1,6 +1,7 @@
 package com.makoallc.wordshelper.app
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
@@ -37,6 +38,11 @@ import java.util.concurrent.Executors
  * controls (Start/Stop/Rescan for CaptureService).
  */
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        /** Intent extra for the debuggable-builds-only crash trigger. */
+        const val TEST_CRASH_EXTRA = "com.makoallc.wordshelper.TEST_CRASH"
+    }
 
     private lateinit var statusText: TextView
     private lateinit var updateText: TextView
@@ -106,6 +112,9 @@ class MainActivity : ComponentActivity() {
             textSize = 16f
             gravity = Gravity.CENTER
         })
+
+        // If the previous run crashed, offer its saved report (issue #45).
+        CrashReportUi.addSectionIfCrashed(this, column)
         column.addView(TextView(this).apply {
             text = "Update channel"
             textSize = 16f
@@ -214,6 +223,16 @@ class MainActivity : ComponentActivity() {
 
         setContentView(root)
         checkForUpdates()
+
+        // Debug-only crash trigger for testing the crash handler
+        // (issue #45): fires only in debuggable builds launched with
+        // the test extra (e.g. via adb) — never in release builds and
+        // never from anything on screen.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            intent?.getBooleanExtra(TEST_CRASH_EXTRA, false) == true
+        ) {
+            throw RuntimeException("Test crash (debug trigger)")
+        }
     }
 
     private fun analyzeScreenshot(uri: Uri) {
