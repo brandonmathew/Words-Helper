@@ -1,5 +1,6 @@
 package com.makoallc.wordshelper.app
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -50,14 +51,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * service mirrors the display into an ImageReader. Since issue #50
  * the board is NOT found automatically: the user frames it once per
  * session. Since issue #54 framing happens in a touchable overlay
- * over the running game (FramingOverlayView): it opens BY ITSELF
- * when a screen settles while no frame is set, the user drags the
+ * over the running game (FramingOverlayView): the user drags the
  * board/rack frames over the real board and rack, confirms, checks
  * any glyph-less rack slots in the overlay, and the overlay then
- * returns to touch-through suggestion mode. If the framed region
- * stops reading as a board across several settled screens, the
- * framing overlay is offered again automatically. The "Frame
- * board" notification action remains as a manual backup. Each
+ * returns to touch-through suggestion mode. Since issue #57 the
+ * overlay opens ONLY when the user taps "Frame board" (the
+ * notification action or the in-app button): beta.21 opened it by
+ * itself on any settled screen, and the modal overlay then trapped
+ * app switching. If the framed region stops reading as a board
+ * across several settled screens, solving goes quiet instead —
+ * the overlay never pops up, and the Frame board button reappears
+ * as the prompt to reframe. The button is shown only while
+ * framing is needed: no frame set, or a set frame gone stale. Each
  * frame is then read inside the session's rectangles, and the core
  * SettleTracker decides when a board has settled; a settled board is
  * solved at once and the answer is drawn into a touch-through
@@ -100,6 +105,21 @@ class CaptureService : Service() {
         @Volatile
         var statusListener: ((String) -> Unit)? = null
 
+        /** Set by the activity while it is in the foreground. */
+        @Volatile
+        var frameButtonListener: ((Boolean) -> Unit)? = null
+
+        /**
+         * Whether the Frame board button should currently be shown
+         * (issue #57): live capture is running AND framing is
+         * needed — no frame set for the session, or the set frame
+         * has stopped reading as a board. The notification action
+         * and the in-app button both follow this one state.
+         */
+        @Volatile
+        var frameNeeded: Boolean = false
+            private set
+
         @Volatile
         var running: Boolean = false
             private set
@@ -117,7 +137,7 @@ class CaptureService : Service() {
         fun rescanIntent(context: Context): Intent =
             Intent(context, CaptureService::class.java).apply { action = ACTION_RESCAN }
 
-        /** Ask the service to snapshot the current display for framing. */
+        /** Ask the service to open the framing overlay (button taps only, issue #57). */
         fun frameRequestIntent(context: Context, openActivity: Boolean): Intent =
             Intent(context, CaptureService::class.java).apply {
                 action = ACTION_FRAME_REQUEST
@@ -198,20 +218,23 @@ class CaptureService : Service() {
     /** Window operations are posted here: framing can be triggered from the pipeline thread. */
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Settle tracker over whole-screen signatures (auto framing trigger). */
+    /** Settle tracker over whole-screen signatures (frame watchdog). */
     private val screenTracker = SettleTracker()
 
     /** Consecutive settled reads that no longer read as a board. */
     private val watchdog = ReframeWatchdog()
 
-    /** The session kept aside while a watchdog reframe is offered. */
-    private var sessionBeforeReframe: SessionFrame? = null
-
-    /** Screen signature for which auto framing was last cancelled. */
-    private var suppressedScreenSig: String? = null
-
+    /**
+     * The framed region has stopped reading as a board (watchdog
+     * fired): solving stays quiet and the Frame board button is
+     * shown again, but the framing overlay never opens by itself
+     * (issue #57). Cleared by a readable read or a new frame.
+     */
     @Volatile
-    private var lastScreenSig: String = ""
+    private var frameStale = false
+
+    /** Last published Frame-board-button visibility (issue #57). */
+    private var frameButtonShown = false
 
     /** Rectangles confirmed in the overlay, waiting for a clean frame to read the rack from. */
     private data class PendingFraming(
@@ -292,6 +315,9 @@ class CaptureService : Service() {
                     pendingConfirmedRack = intent.getStringExtra(EXTRA_CONFIRMED_RACK)
                     pendingConfirmedRackDisplay =
                         intent.getStringExtra(EXTRA_CONFIRMED_RACK_DISPLAY)
+                    frameStale = false
+                    watchdog.onReadable()
+                    refreshFrameButton()
                     tracker.reset()
                     overlayView?.clearSolution()
                     setStatus("Board framed — watching the framed board for your move…")
@@ -303,10 +329,9 @@ class CaptureService : Service() {
     }
 
     /**
-     * Manual framing backup (notification action / activity
-     * button): show the framing overlay now. Framing normally
-     * starts by itself when a screen settles with no frame set
-     * (see processFrame).
+     * The ONLY way framing opens (issue #57): the user tapped the
+     * "Frame board" notification action or the in-app button.
+     * Nothing in the frame pipeline opens the overlay by itself.
      */
     private fun handleFrameRequest() {
         if (!running) {
@@ -349,7 +374,7 @@ class CaptureService : Service() {
      */
     private fun showFramingOverlay() {
         if (framingShowing || !running) return
-        val initial = session ?: sessionBeforeReframe
+        val initial = session
         val board = framingBoard ?: initial?.board
             ?: defaultBoardRect(displayWidth, displayHeight)
         val rack = framingRack ?: initial?.rack
@@ -472,15 +497,14 @@ class CaptureService : Service() {
         framingBoard = null
         framingRack = null
         pendingFraming = null
-        if (session == null && sessionBeforeReframe != null) {
-            session = sessionBeforeReframe
-            sessionBeforeReframe = null
+        // The session (if any) was never set aside, so cancelling a
+        // reframe simply keeps the previous frame. Nothing reopens
+        // by itself afterwards (issue #57).
+        if (session != null) {
             setStatus("Reframe cancelled — keeping the previous frame.")
         } else {
             setStatus("Framing cancelled.")
         }
-        // Do not immediately auto-reopen on the same screen.
-        suppressedScreenSig = lastScreenSig
     }
 
     /** Starts (or replaces) the framed session and resumes watching. */
@@ -492,12 +516,13 @@ class CaptureService : Service() {
         confirmedRackDisplay: String?,
     ) {
         session = SessionFrame(board, size, rack, displayWidth, displayHeight)
-        sessionBeforeReframe = null
         framingBoard = null
         framingRack = null
         pendingConfirmedRack = confirmedRack
         pendingConfirmedRackDisplay = confirmedRackDisplay
+        frameStale = false
         watchdog.onReadable()
+        refreshFrameButton()
         tracker.reset()
         overlayView?.clearSolution()
         setStatus("Board framed — watching the framed board for your move…")
@@ -506,6 +531,7 @@ class CaptureService : Service() {
     override fun onDestroy() {
         releaseCapture()
         running = false
+        refreshFrameButton()
         pipeline.shutdownNow()
         super.onDestroy()
     }
@@ -568,16 +594,19 @@ class CaptureService : Service() {
 
         addOverlay()
         running = true
+        refreshFrameButton()
         setStatus(
-            "Live capture is on — switch to your game; the framing overlay " +
-                "opens by itself when the game settles. Drag the frames over " +
-                "the board and rack, then tap Confirm.",
+            "Live capture is on — switch to your game, then tap \"Frame " +
+                "board\" in the Words Helper notification to frame the " +
+                "board. Drag the frames over the board and rack, then " +
+                "tap Confirm.",
         )
     }
 
     private fun stopCapture() {
         releaseCapture()
         running = false
+        refreshFrameButton()
         setStatus("Live capture is off.")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -585,7 +614,8 @@ class CaptureService : Service() {
 
     private fun releaseCapture() {
         session = null
-        sessionBeforeReframe = null
+        frameStale = false
+        watchdog.onReadable()
         pendingFraming = null
         framingBoard = null
         framingRack = null
@@ -636,22 +666,19 @@ class CaptureService : Service() {
         blankReported = false
         latestFrame = frame
 
-        // Screen-settle bookkeeping (issue #54): when a NEW screen
-        // settles — two consecutive frames with the same whole-
-        // screen signature — either open framing by itself (no
-        // frame set yet) or check the framed region still reads
-        // as a board (watchdog reframe offer).
-        val sig = screenSignature(frame)
-        lastScreenSig = sig
-        if (screenTracker.observe(sig)) {
+        // Screen-settle bookkeeping (issues #54/#57): when a NEW
+        // screen settles — two consecutive frames with the same
+        // whole-screen signature — check the framed region still
+        // reads as a board. If it stops reading as one, the
+        // watchdog marks the frame stale: solving goes quiet and
+        // the Frame board button reappears as the prompt, but the
+        // framing overlay NEVER opens by itself — beta.21 opened
+        // it here (and on settle with no frame set), and the modal
+        // overlay trapped app switching until it was dismissed.
+        if (screenTracker.observe(screenSignature(frame))) {
             screenTracker.markHandled()
             val current = session
-            if (current == null) {
-                if (sig != suppressedScreenSig) {
-                    showFramingOverlay()
-                    return
-                }
-            } else {
+            if (current != null) {
                 val det = detectFramed(
                     frame,
                     scaleRectToFrame(current.board, current, frame),
@@ -660,16 +687,19 @@ class CaptureService : Service() {
                 )
                 if (boardReadsAsBoard(det)) {
                     watchdog.onReadable()
+                    if (frameStale) {
+                        frameStale = false
+                        refreshFrameButton()
+                    }
                 } else if (watchdog.onUnreadable()) {
-                    sessionBeforeReframe = current
-                    session = null
+                    frameStale = true
                     overlayView?.clearSolution()
+                    refreshFrameButton()
                     setStatus(
                         "The framed area no longer reads as a board — " +
-                            "frame it again.",
+                            "tap \"Frame board\" in the Words Helper " +
+                            "notification to frame it again.",
                     )
-                    showFramingOverlay()
-                    return
                 }
             }
         }
@@ -677,13 +707,17 @@ class CaptureService : Service() {
         val sess = session
         if (sess == null) {
             // No frame yet: the board is only ever read inside a
-            // user-framed rectangle (issue #50). Framing opens by
-            // itself when the game screen settles (above); the
-            // notification's Frame board action is the manual backup.
-            val hint = "Live capture is on — the framing overlay opens by " +
-                "itself when your game settles; or tap \"Frame board\" in " +
-                "the Words Helper notification."
+            // user-framed rectangle (issue #50), and framing starts
+            // only when the user taps Frame board (issue #57).
+            val hint = "Live capture is on — tap \"Frame board\" in " +
+                "the Words Helper notification to frame the board."
             if (lastStatus != hint) setStatus(hint)
+            return
+        }
+        if (frameStale) {
+            // The framed region no longer reads as a board: stay
+            // quiet rather than solving garbage, until the user
+            // reframes or the region reads as a board again.
             return
         }
 
@@ -842,20 +876,47 @@ class CaptureService : Service() {
         lastStatus = text
     }
 
-    private fun buildNotification(text: String) =
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    /**
+     * Recomputes whether the Frame board button should be shown
+     * (issue #57) — live capture running AND framing needed (no
+     * frame set, or the set frame has gone stale) — and, when that
+     * changed, republishes it: the notification is rebuilt so its
+     * Frame board action appears or disappears, and the activity
+     * is told so its in-app button follows the same rule. Called
+     * on every frame-state change: capture start/stop, frame
+     * confirmed, watchdog stale/readable transitions.
+     */
+    private fun refreshFrameButton() {
+        val show = running && (session == null || frameStale)
+        if (show == frameButtonShown) return
+        frameButtonShown = show
+        frameNeeded = show
+        frameButtonListener?.invoke(show)
+        if (running) {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, buildNotification(lastStatus))
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("Words Helper live capture")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(
+        // The Frame board action exists only while framing is
+        // needed (issue #57); Rescan and Stop are always there.
+        if (frameButtonShown) {
+            builder.addAction(
                 android.R.drawable.ic_menu_crop, "Frame board",
                 PendingIntent.getService(
                     this, 3, frameRequestIntent(this, openActivity = true),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 ),
             )
+        }
+        return builder
             .addAction(
                 android.R.drawable.ic_menu_search, "Rescan",
                 PendingIntent.getService(
@@ -871,4 +932,5 @@ class CaptureService : Service() {
                 ),
             )
             .build()
+    }
 }
