@@ -32,8 +32,10 @@ sealed class UpdateStatus {
  *   release (asset name + ".sha256").
  * - Channel switch: STABLE = latest non-prerelease, BETA = latest
  *   prerelease.
- * - Install is the system installer prompt (one tap); everything
- *   before it is automatic.
+ * - Once a download is verified, the activity launches the system
+ *   installer immediately — there is no in-app Install button
+ *   (issue #60). The only tap left is the Android installer's own;
+ *   a sideloaded app cannot install silently.
  */
 object AppUpdater {
 
