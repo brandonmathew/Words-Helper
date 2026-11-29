@@ -1,0 +1,1162 @@
+package com.makoallc.wordshelper.core
+
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Offline board detection (Stage 2), a line-for-line Kotlin port of the
+ * Windows detector in windows/src/detect.cpp — same pipeline, same
+ * constants, same decisions, so both platforms read a screenshot the
+ * same way:
+ *   1. Locate the board: capped gradient profiles -> candidate grid
+ *      lattices per axis -> joint row/column lattice verification ->
+ *      per-line snapping to gradient peaks.
+ *   2. Classify each cell from its interior: start marker (purple '+'),
+ *      tile (one dominant glyph) vs bonus cell (colour family + the
+ *      printed DL/TL/DW/TW label's first letter) vs plain empty.
+ *   3. Read tile letters by template matching (GlyphTemplates) with
+ *      structural arbitration for the confusable pairs.
+ *   4. Complete cells the image cannot show (tiles cover their bonus)
+ *      from a known-layout fingerprint when no visible bonus contradicts
+ *      it and agreement is overwhelming; otherwise leave them unknown.
+ *   5. Find the rack as a row of tile-coloured squares below the board
+ *      and read its letters the same way.
+ *
+ * Pure image processing on a [RasterImage]; no Android or file access,
+ * so the whole pipeline is unit-testable on the JVM.
+ */
+
+enum class BonusSource { NONE, DETECTED, FINGERPRINT }
+
+data class KnownLayout(
+    val name: String,
+    val size: Int,
+    val startRow: Int,
+    val startCol: Int,
+    /** bonuses[row][col], Bonus.NONE where the layout has no premium. */
+    val bonuses: List<List<Bonus>>,
+)
+
+data class Detection(
+    val ok: Boolean = false,
+    /** Board rectangle in image pixels (outer edges of the outer cells). */
+    val left: Int = 0,
+    val top: Int = 0,
+    val right: Int = 0,
+    val bottom: Int = 0,
+    val pitchX: Double = 0.0,
+    val pitchY: Double = 0.0,
+    /** Lattice verification score (higher = stronger grid fit). */
+    val boardScore: Double = 0.0,
+    val size: Int = 0,
+    /** '.' empty, 'A'-'Z' tile. */
+    val board: List<String> = emptyList(),
+    val bonuses: List<List<Bonus>> = emptyList(),
+    val bonusSource: List<List<BonusSource>> = emptyList(),
+    /** 0 when no bonus. */
+    val bonusConfidence: List<List<Float>> = emptyList(),
+    /** 0 when no tile. */
+    val tileConfidence: List<List<Float>> = emptyList(),
+    val startRow: Int = -1,
+    val startCol: Int = -1,
+    val startConfidence: Float = 0f,
+    /** Rack letters only, ready for the solver. */
+    val rack: String = "",
+    /** Rack slots left to right; '?' marks a slot with no readable letter. */
+    val rackDisplay: String = "",
+    val rackConfidence: List<Float> = emptyList(),
+    val fingerprintUsed: Boolean = false,
+    val fingerprintName: String = "",
+)
+
+// ---------------- basic image helpers ----------------
+
+/** Float RGB image, same layout as the C++ FImage. */
+private class FImage(val w: Int, val h: Int, val px: FloatArray) {
+    fun r(x: Int, y: Int): Float = px[(y * w + x) * 3]
+    fun g(x: Int, y: Int): Float = px[(y * w + x) * 3 + 1]
+    fun b(x: Int, y: Int): Float = px[(y * w + x) * 3 + 2]
+}
+
+private fun toFloat(img: RasterImage): FImage {
+    val px = FloatArray(img.pixels.size * 3)
+    for (i in img.pixels.indices) {
+        val v = img.pixels[i]
+        px[i * 3] = ((v shr 16) and 0xFF).toFloat()
+        px[i * 3 + 1] = ((v shr 8) and 0xFF).toFloat()
+        px[i * 3 + 2] = (v and 0xFF).toFloat()
+    }
+    return FImage(img.width, img.height, px)
+}
+
+/** HSV with h in degrees [0,360), s and v in [0,1]. Matches Python colorsys. */
+private fun rgbToHsv(rIn: Float, gIn: Float, bIn: Float, out: FloatArray) {
+    val r = rIn / 255f
+    val g = gIn / 255f
+    val b = bIn / 255f
+    val mx = max(r, max(g, b))
+    val mn = min(r, min(g, b))
+    out[2] = mx
+    val d = mx - mn
+    out[1] = if (mx == 0f) 0f else d / mx
+    if (d == 0f) {
+        out[0] = 0f
+        return
+    }
+    var h = when (mx) {
+        r -> 60f * ((g - b) / d % 6f)
+        g -> 60f * ((b - r) / d + 2f)
+        else -> 60f * ((r - g) / d + 4f)
+    }
+    if (h < 0f) h += 360f
+    out[0] = h
+}
+
+/** C++ std::lround (half away from zero) for the values used here. */
+private fun lround(x: Double): Int = Math.round(x).toInt()
+
+// ---------------- board location ----------------
+
+private class Gradients(
+    val w: Int,
+    val h: Int,
+    val gx: IntArray,
+    val gy: IntArray,
+    val colPS: LongArray, // (h+1)*w
+    val rowPS: LongArray, // h*(w+1)
+)
+
+private fun computeGradients(img: FImage): Gradients {
+    val w = img.w
+    val h = img.h
+    val gray = FloatArray(w * h)
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            gray[y * w + x] = (img.r(x, y) + img.g(x, y) + img.b(x, y)) / 3f
+        }
+    }
+    val gx = IntArray(w * h)
+    val gy = IntArray(w * h)
+    val cap = 40f
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            if (x > 0) {
+                val d = abs(gray[y * w + x] - gray[y * w + x - 1])
+                gx[y * w + x] = min(d, cap).toInt()
+            }
+            if (y > 0) {
+                val d = abs(gray[y * w + x] - gray[(y - 1) * w + x])
+                gy[y * w + x] = min(d, cap).toInt()
+            }
+        }
+    }
+    val colPS = LongArray((h + 1) * w)
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            colPS[(y + 1) * w + x] = colPS[y * w + x] + gx[y * w + x]
+        }
+    }
+    val rowPS = LongArray(h * (w + 1))
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            rowPS[y * (w + 1) + x + 1] = rowPS[y * (w + 1) + x] + gy[y * w + x]
+        }
+    }
+    return Gradients(w, h, gx, gy, colPS, rowPS)
+}
+
+/** Vertical-edge profile summed over rows [y0,y1). */
+private fun profileX(gr: Gradients, y0In: Int, y1In: Int): DoubleArray {
+    val p = DoubleArray(gr.w)
+    val y0 = max(0, y0In)
+    val y1 = min(gr.h, y1In)
+    if (y1 <= y0) return p
+    for (x in 0 until gr.w) {
+        p[x] = (gr.colPS[y1 * gr.w + x] - gr.colPS[y0 * gr.w + x]).toDouble()
+    }
+    return p
+}
+
+/** Horizontal-edge profile summed over cols [x0,x1). */
+private fun profileY(gr: Gradients, x0In: Int, x1In: Int): DoubleArray {
+    val p = DoubleArray(gr.h)
+    val x0 = max(0, x0In)
+    val x1 = min(gr.w, x1In)
+    if (x1 <= x0) return p
+    for (y in 0 until gr.h) {
+        p[y] = (gr.rowPS[y * (gr.w + 1) + x1] - gr.rowPS[y * (gr.w + 1) + x0]).toDouble()
+    }
+    return p
+}
+
+private fun percentile(vIn: List<Double>, pct: Double): Double {
+    if (vIn.isEmpty()) return 0.0
+    val v = vIn.sorted()
+    val rank = pct / 100.0 * (v.size - 1)
+    val lo = floor(rank).toInt()
+    val hi = kotlin.math.ceil(rank).toInt()
+    if (lo == hi) return v[lo]
+    return v[lo] + (v[hi] - v[lo]) * (rank - lo)
+}
+
+// Lattice line-quality statistic: the mean of the three weakest line
+// values. A plain low percentile silently discards the weakest ~15% of
+// a lattice's lines, which let a lattice extend past the board over
+// unsupported lines and still score like the true board (issue #33).
+// Averaging the three weakest values keeps tolerance for one genuinely
+// weak line, while two unsupported lines collapse the score.
+private fun weakLineScore(vals: List<Double>): Double {
+    if (vals.isEmpty()) return 0.0
+    val v = vals.sorted()
+    val k = min(3, v.size)
+    var sum = 0.0
+    for (i in 0 until k) sum += v[i]
+    return sum / k
+}
+
+private fun lineVal(p: DoubleArray, x: Double): Double {
+    val lo = max(0, Math.round(x).toInt() - 3)
+    val hi = min(p.size, Math.round(x).toInt() + 4)
+    var best = 0.0
+    for (i in lo until hi) best = max(best, p[i])
+    return best
+}
+
+private data class Lattice(val score: Double, val first: Double, val pitch: Double, val n: Int)
+
+private fun findLattices(
+    p: DoubleArray,
+    pmin: Double = 22.0,
+    pmax: Double = 115.0,
+    topk: Int = 25,
+): List<Lattice> {
+    val thr = 0.15 * percentile(p.toList(), 99.5)
+    val cand = ArrayList<Int>()
+    for (i in 2 until p.size - 2) {
+        if (p[i] >= thr && p[i] >= p[i - 1] && p[i] >= p[i + 1] &&
+            p[i] >= p[i - 2] && p[i] >= p[i + 2]
+        ) {
+            cand.add(i)
+        }
+    }
+    val res = ArrayList<Lattice>()
+    for (a in cand) {
+        for (b in cand) {
+            val d = (b - a).toDouble()
+            if (d < 180) continue
+            for (n in 5..25) {
+                val pitch = d / n
+                if (pitch < pmin || pitch > pmax) continue
+                val vals = ArrayList<Double>(n + 1)
+                for (k in 0..n) vals.add(lineVal(p, a + pitch * k))
+                res.add(Lattice(weakLineScore(vals) * (n + 1), a.toDouble(), pitch, n))
+            }
+        }
+    }
+    res.sortByDescending { it.score }
+    val out = ArrayList<Lattice>()
+    for (l in res) {
+        var dup = false
+        for (o in out) {
+            if (abs(l.first - o.first) <= 5 && abs(l.pitch - o.pitch) <= 1.5 && l.n == o.n) {
+                dup = true
+                break
+            }
+        }
+        if (!dup) out.add(l)
+        if (out.size >= topk) break
+    }
+    return out
+}
+
+private class BoardFit {
+    var ok = false
+    var score = 0.0
+    var cols = Lattice(0.0, 0.0, 0.0, 0)
+    var rows = Lattice(0.0, 0.0, 0.0, 0)
+}
+
+private fun findBoard(gr: Gradients): BoardFit {
+    val pv = profileX(gr, 0, gr.h)
+    val ph = profileY(gr, 0, gr.w)
+    val cols = findLattices(pv)
+    val rows = findLattices(ph)
+    val best = BoardFit()
+    for (c in cols) {
+        for (r in rows) {
+            if (c.n != r.n) continue
+            val mp = (c.pitch + r.pitch) / 2
+            if (abs(c.pitch - r.pitch) > 0.08 * mp) continue
+            val cs = c.pitch * c.n
+            val rs = r.pitch * r.n
+            if (abs(cs - rs) > 0.08 * (cs + rs) / 2) continue
+            val pv2 = profileX(gr, r.first.toInt(), (r.first + rs).toInt())
+            val ph2 = profileY(gr, c.first.toInt(), (c.first + cs).toInt())
+            val cv = ArrayList<Double>(c.n + 1)
+            val rv = ArrayList<Double>(r.n + 1)
+            for (k in 0..c.n) cv.add(lineVal(pv2, c.first + c.pitch * k))
+            for (k in 0..r.n) rv.add(lineVal(ph2, r.first + r.pitch * k))
+            val vscore = weakLineScore(cv) + weakLineScore(rv)
+            if (!best.ok || vscore > best.score) {
+                best.ok = true
+                best.score = vscore
+                best.cols = c
+                best.rows = r
+            }
+        }
+    }
+    return best
+}
+
+/** Snap each lattice line to the strongest profile value within +-0.3 pitch. */
+private fun refineLines(p: DoubleArray, l: Lattice): DoubleArray {
+    val pos = DoubleArray(l.n + 1)
+    for (k in 0..l.n) {
+        val x = l.first + l.pitch * k
+        val lo = max(0, (x - l.pitch * 0.3).toInt())
+        val hi = min(p.size, (x + l.pitch * 0.3).toInt() + 1)
+        var best = lo
+        for (i in lo until hi) {
+            if (p[i] > p[best]) best = i
+        }
+        pos[k] = best.toDouble()
+    }
+    return pos
+}
+
+// ---------------- masks and components ----------------
+
+private class Mask(val w: Int, val h: Int, val a: BooleanArray = BooleanArray(w * h)) {
+    fun at(x: Int, y: Int): Boolean = a[y * w + x]
+    fun count(): Int {
+        var s = 0
+        for (c in a) if (c) s++
+        return s
+    }
+}
+
+private class Component {
+    var mask = Mask(0, 0)
+    var area = 0
+    var x0 = 0
+    var y0 = 0
+    var x1 = -1
+    var y1 = -1
+    fun width(): Int = x1 - x0 + 1
+    fun height(): Int = y1 - y0 + 1
+    fun fill(): Double =
+        if (height() != 0 && width() != 0) area.toDouble() / (width() * height()) else 0.0
+    fun cx(): Double = (x0 + x1) / 2.0
+    fun cy(): Double = (y0 + y1) / 2.0
+}
+
+private fun components(m: Mask): List<Component> {
+    val out = ArrayList<Component>()
+    val w = m.w
+    val h = m.h
+    val seen = BooleanArray(m.a.size)
+    val stack = IntArray(m.a.size)
+    for (sy in 0 until h) {
+        for (sx in 0 until w) {
+            val s0 = sy * w + sx
+            if (!m.a[s0] || seen[s0]) continue
+            val c = Component()
+            c.mask = Mask(w, h)
+            c.x0 = sx
+            c.x1 = sx
+            c.y0 = sy
+            c.y1 = sy
+            var top = 0
+            stack[top++] = s0
+            seen[s0] = true
+            while (top > 0) {
+                val cur = stack[--top]
+                val x = cur % w
+                val y = cur / w
+                c.mask.a[cur] = true
+                c.area++
+                if (x < c.x0) c.x0 = x
+                if (x > c.x1) c.x1 = x
+                if (y < c.y0) c.y0 = y
+                if (y > c.y1) c.y1 = y
+                // 4-neighbours
+                if (x + 1 < w) {
+                    val ni = cur + 1
+                    if (m.a[ni] && !seen[ni]) {
+                        seen[ni] = true
+                        stack[top++] = ni
+                    }
+                }
+                if (x - 1 >= 0) {
+                    val ni = cur - 1
+                    if (m.a[ni] && !seen[ni]) {
+                        seen[ni] = true
+                        stack[top++] = ni
+                    }
+                }
+                if (y + 1 < h) {
+                    val ni = cur + w
+                    if (m.a[ni] && !seen[ni]) {
+                        seen[ni] = true
+                        stack[top++] = ni
+                    }
+                }
+                if (y - 1 >= 0) {
+                    val ni = cur - w
+                    if (m.a[ni] && !seen[ni]) {
+                        seen[ni] = true
+                        stack[top++] = ni
+                    }
+                }
+            }
+            out.add(c)
+        }
+    }
+    return out
+}
+
+private fun zeroFrame(m: Mask, f: Int) {
+    for (y in 0 until m.h) {
+        for (x in 0 until m.w) {
+            if (x < f || y < f || x >= m.w - f || y >= m.h - f) m.a[y * m.w + x] = false
+        }
+    }
+}
+
+private fun dilate(m: Mask): Mask {
+    val out = Mask(m.w, m.h, m.a.copyOf())
+    for (y in 0 until m.h) {
+        for (x in 0 until m.w) {
+            if (m.at(x, y)) continue
+            var near = false
+            var dy = -1
+            while (dy <= 1 && !near) {
+                var dx = -1
+                while (dx <= 1 && !near) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx >= 0 && ny >= 0 && nx < m.w && ny < m.h && m.at(nx, ny)) near = true
+                    dx++
+                }
+                dy++
+            }
+            if (near) out.a[y * m.w + x] = true
+        }
+    }
+    return out
+}
+
+/** A rectangular crop of the float image. */
+private class Crop(val w: Int, val h: Int, val px: FloatArray) {
+    fun r(x: Int, y: Int): Float = px[(y * w + x) * 3]
+    fun g(x: Int, y: Int): Float = px[(y * w + x) * 3 + 1]
+    fun b(x: Int, y: Int): Float = px[(y * w + x) * 3 + 2]
+}
+
+private fun cropRect(img: FImage, x0In: Int, y0In: Int, x1In: Int, y1In: Int): Crop {
+    val x0 = max(0, x0In)
+    val y0 = max(0, y0In)
+    val x1 = min(img.w, x1In)
+    val y1 = min(img.h, y1In)
+    val w = max(0, x1 - x0)
+    val h = max(0, y1 - y0)
+    val px = FloatArray(w * h * 3)
+    for (y in 0 until h) {
+        for (x in 0 until w) {
+            px[(y * w + x) * 3] = img.r(x0 + x, y0 + y)
+            px[(y * w + x) * 3 + 1] = img.g(x0 + x, y0 + y)
+            px[(y * w + x) * 3 + 2] = img.b(x0 + x, y0 + y)
+        }
+    }
+    return Crop(w, h, px)
+}
+
+// Contrast ink: pixels far in RGB from the crop's median colour. Catches
+// dark letters on bright tiles, white letters on highlighted tiles, and
+// white labels on coloured cells alike.
+private fun contrastInk(c: Crop, thr: Double = 75.0): Mask {
+    val m = Mask(c.w, c.h)
+    if (c.w == 0 || c.h == 0) return m
+    val rs = FloatArray(c.w * c.h)
+    val gs = FloatArray(c.w * c.h)
+    val bs = FloatArray(c.w * c.h)
+    var i = 0
+    for (y in 0 until c.h) {
+        for (x in 0 until c.w) {
+            rs[i] = c.r(x, y)
+            gs[i] = c.g(x, y)
+            bs[i] = c.b(x, y)
+            i++
+        }
+    }
+    fun med(v: FloatArray): Double {
+        val s = v.copyOf()
+        s.sort()
+        return s[s.size / 2].toDouble()
+    }
+    val mr = med(rs)
+    val mg = med(gs)
+    val mb = med(bs)
+    for (y in 0 until c.h) {
+        for (x in 0 until c.w) {
+            val dr = c.r(x, y) - mr
+            val dg = c.g(x, y) - mg
+            val db = c.b(x, y) - mb
+            if (sqrt(dr * dr + dg * dg + db * db) > thr) m.a[y * c.w + x] = true
+        }
+    }
+    zeroFrame(m, 1)
+    return m
+}
+
+// ---------------- glyph normalisation + OCR ----------------
+
+// Fit the mask's ink bbox into a 48x48 canvas preserving aspect (bilinear
+// resample, ink threshold at 100/255) - the same normalisation the
+// templates in GlyphTemplates were generated with.
+private fun normalizeGlyph(m: Mask): Mask {
+    val out = Mask(48, 48)
+    var x0 = m.w
+    var y0 = m.h
+    var x1 = -1
+    var y1 = -1
+    for (y in 0 until m.h) {
+        for (x in 0 until m.w) {
+            if (m.at(x, y)) {
+                if (x < x0) x0 = x
+                if (x > x1) x1 = x
+                if (y < y0) y0 = y
+                if (y > y1) y1 = y
+            }
+        }
+    }
+    if (x1 < 0) return out
+    val bw = x1 - x0 + 1
+    val bh = y1 - y0 + 1
+    val scale = min(48.0 / bh, 48.0 / bw)
+    val nh = max(1, lround(bh * scale))
+    val nw = max(1, lround(bw * scale))
+    val oy = (48 - nh) / 2
+    val ox = (48 - nw) / 2
+    for (j in 0 until nh) {
+        for (i in 0 until nw) {
+            // bilinear sample of the source bbox
+            val sx = (i + 0.5) * bw / nw - 0.5
+            val sy = (j + 0.5) * bh / nh - 0.5
+            val ix = floor(sx).toInt()
+            val iy = floor(sy).toInt()
+            val fx = sx - ix
+            val fy = sy - iy
+            var value = 0.0
+            for (dy in 0..1) {
+                for (dx in 0..1) {
+                    val cx = min(bw - 1, max(0, ix + dx))
+                    val cy = min(bh - 1, max(0, iy + dy))
+                    val wgt = (if (dx != 0) fx else 1 - fx) * (if (dy != 0) fy else 1 - fy)
+                    value += wgt * (if (m.at(x0 + cx, y0 + cy)) 255.0 else 0.0)
+                }
+            }
+            if (value > 100.0) out.a[(oy + j) * 48 + (ox + i)] = true
+        }
+    }
+    return out
+}
+
+private fun maskIou(a: Mask, rows: LongArray): Double {
+    var inter = 0L
+    var uni = 0L
+    for (y in 0 until 48) {
+        val t = rows[y]
+        for (x in 0 until 48) {
+            val av = a.at(x, y)
+            val bv = ((t shr (47 - x)) and 1L) != 0L
+            if (av && bv) inter++
+            if (av || bv) uni++
+        }
+    }
+    return if (uni != 0L) inter.toDouble() / uni else 0.0
+}
+
+private class LetterRead {
+    var ok = false
+    var letter: Char = ' '
+    var score = 0f // best IoU
+}
+
+/** Reads one tile glyph: the largest contrast-ink component of the crop. */
+private fun readLetter(crop: Crop): LetterRead {
+    val out = LetterRead()
+    val ink = contrastInk(crop)
+    val comps = components(ink)
+    if (comps.isEmpty()) return out
+    var best = comps[0]
+    for (c in comps) if (c.area > best.area) best = c
+    if (best.area < 0.02 * crop.w * crop.h) return out
+    val nm = normalizeGlyph(best.mask)
+    val scores = DoubleArray(26)
+    for (t in GlyphTemplates.TEMPLATES) {
+        val s = maskIou(nm, t.rows)
+        val idx = t.letter - 'A'
+        if (s > scores[idx]) scores[idx] = s
+    }
+    // Structural features of the glyph, measured on its own bounding
+    // box. The arbitration in arbitrateLetter decides the confusable
+    // pairs from these, because small or anti-aliased glyphs - and tile
+    // fonts outside the template set - blur the template scores
+    // together.
+    val g = best
+    val bw = g.width()
+    val bh = g.height()
+    val bandW = max(1, lround(bw * 0.18))
+    var stemRows = 0
+    for (y in g.y0..g.y1) {
+        var any = false
+        var x = g.x0
+        while (x < g.x0 + bandW && !any) {
+            any = g.mask.at(x, y)
+            x++
+        }
+        if (any) stemRows++
+    }
+    val stem = if (bh != 0) stemRows.toDouble() / bh else 0.0
+    val ly = g.y0 + (bh * 0.78).toInt()
+    val lx = g.x0 + (bw * 0.45).toInt()
+    var legInk = 0L
+    var legArea = 0L
+    for (y in ly..g.y1) {
+        for (x in lx..g.x1) {
+            legArea++
+            if (g.mask.at(x, y)) legInk++
+        }
+    }
+    val leg = if (legArea != 0L) legInk.toDouble() / legArea else 0.0
+    val hw = if (bw != 0) bh.toDouble() / bw else 1.0
+    val ry0 = g.y0 + (bh * 0.35).toInt()
+    val ry1 = g.y0 + (bh * 0.65).toInt()
+    val bandX = g.x1 - bandW + 1
+    var midRows = 0
+    var midHit = 0
+    for (y in ry0..ry1) {
+        midRows++
+        var any = false
+        var x = bandX
+        while (x <= g.x1 && !any) {
+            any = g.mask.at(x, y)
+            x++
+        }
+        if (any) midHit++
+    }
+    val rightMid = if (midRows != 0) midHit.toDouble() / midRows else 0.0
+    val letter = arbitrateLetter(scores, stem, leg, hw, rightMid)
+    out.ok = true
+    out.letter = letter
+    out.score = scores[letter - 'A'].toFloat()
+    return out
+}
+
+// ---------------- bonus label reading ----------------
+
+// Whiteness mask: bonus labels are near-white text on a coloured cell.
+private fun whitenessInk(c: Crop): Mask {
+    val m = Mask(c.w, c.h)
+    if (c.w == 0 || c.h == 0) return m
+    val vals = ArrayList<Double>(c.w * c.h)
+    val wmin = FloatArray(c.w * c.h)
+    var sum = 0.0
+    for (y in 0 until c.h) {
+        for (x in 0 until c.w) {
+            val w = min(c.r(x, y), min(c.g(x, y), c.b(x, y)))
+            wmin[y * c.w + x] = w
+            vals.add(w.toDouble())
+            sum += w
+        }
+    }
+    val mean = sum / vals.size
+    val thr = mean + 0.5 * (percentile(vals, 99.0) - mean)
+    for (i in wmin.indices) if (wmin[i].toDouble() > thr) m.a[i] = true
+    return m
+}
+
+// Label glyphs: components that look like printed letters (tall, solid),
+// largest first by area, returned left to right. Border-gloss artefacts
+// are thin or hollow and fail the height/fill filters.
+private fun labelGlyphs(cell: Crop, dilateFirst: Boolean): List<Component> {
+    var m = whitenessInk(cell)
+    if (dilateFirst) m = dilate(m)
+    zeroFrame(m, 2)
+    val comps = components(m)
+    val keep = ArrayList<Component>()
+    for (c in comps) {
+        if (c.area < 8) continue
+        if (c.height() < 0.25 * cell.h) continue
+        if (c.fill() < 0.18) continue
+        keep.add(c)
+    }
+    if (keep.isEmpty()) return keep
+    var maxa = 0
+    for (c in keep) maxa = max(maxa, c.area)
+    val big = keep.filter { it.area >= 0.3 * maxa }.sortedBy { it.x0 }
+    // A component much wider than tall is two glyphs merged: split at the
+    // column-projection valley in its middle half.
+    val out = ArrayList<Component>()
+    for (c in big) {
+        if (c.width() > 1.25 * c.height()) {
+            val colsum = IntArray(c.width())
+            for (y in c.y0..c.y1) {
+                for (x in c.x0..c.x1) {
+                    if (c.mask.at(x, y)) colsum[x - c.x0]++
+                }
+            }
+            val lo = c.width() / 4
+            val hi = 3 * c.width() / 4
+            var valley = lo
+            for (i in lo until hi) if (colsum[i] < colsum[valley]) valley = i
+            val vx = c.x0 + valley
+            val left = Component()
+            val right = Component()
+            for (part in listOf(left, right)) {
+                part.mask = Mask(c.mask.w, c.mask.h)
+                part.x0 = c.mask.w
+                part.y0 = c.mask.h
+                part.x1 = -1
+                part.y1 = -1
+            }
+            for (y in c.y0..c.y1) {
+                for (x in c.x0..c.x1) {
+                    if (!c.mask.at(x, y)) continue
+                    val part = if (x < vx) left else right
+                    part.mask.a[y * part.mask.w + x] = true
+                    part.area++
+                    part.x0 = min(part.x0, x)
+                    part.x1 = max(part.x1, x)
+                    part.y0 = min(part.y0, y)
+                    part.y1 = max(part.y1, y)
+                }
+            }
+            if (left.area > 8 && right.area > 8) {
+                out.add(left)
+                out.add(right)
+                continue
+            }
+        }
+        out.add(c)
+    }
+    return out
+}
+
+// Horizontal ink span across the glyph's middle band, as a fraction of
+// its width. D's bowl spans wide (~1.0); T's stem is narrow (~0.35).
+private fun midspan(g: Component): Double {
+    val h = g.height()
+    val w = g.width()
+    val r0 = g.y0 + (h * 0.35).toInt()
+    val r1 = g.y0 + (h * 0.65).toInt()
+    var lo = w
+    var hi = -1
+    for (y in r0..r1) {
+        for (x in g.x0..g.x1) {
+            if (g.mask.at(x, y)) {
+                lo = min(lo, x - g.x0)
+                hi = max(hi, x - g.x0)
+            }
+        }
+    }
+    if (hi < 0) return 0.0
+    return (hi - lo + 1).toDouble() / w
+}
+
+/** First letter of the printed bonus label: 'D' or 'T', or 0 if unreadable. */
+private fun labelFirstLetter(cell: Crop): Char {
+    for (dil in listOf(false, true)) {
+        val gs = labelGlyphs(cell, dil)
+        if (gs.isNotEmpty()) return if (midspan(gs[0]) > 0.58) 'D' else 'T'
+    }
+    return ' '
+}
+
+// Bonus colour family: letter multipliers (DL/TL) vs word multipliers
+// (DW/TW), from hue alone; the label then decides D vs T inside it.
+private fun bonusFamily(h: Float, s: Float): Char {
+    if (h >= 55f && h <= 165f) return 'L' // green
+    if (h >= 175f && h <= 245f) return 'L' // blue
+    if (h >= 12f && h <= 50f && s > 0.4f) return 'W' // orange
+    if (h >= 325f || h <= 14f) return 'W' // red / pink
+    return ' '
+}
+
+// ---------------- structural tile test ----------------
+
+// A cell holds a tile when its contrast ink is one dominant, centred
+// glyph. Bonus labels instead form a pair of similar glyphs (or one wide
+// merged pair); neighbour-tile spill sits at the crop edge and fails the
+// centring test.
+private fun looksLikeTile(cell: Crop, comps: List<Component>): Boolean {
+    val sig = ArrayList<Component>()
+    for (c in comps) {
+        if (c.area < 8) continue
+        if (c.height() < 0.25 * cell.h) continue
+        if (c.fill() < 0.18) continue
+        sig.add(c)
+    }
+    if (sig.isEmpty()) return false
+    var big = sig[0]
+    for (c in sig) if (c.area > big.area) big = c
+    if (big.height() < 0.38 * cell.h) return false
+    // Wide glyphs: a tile W is genuinely wider than tall (aspect ~1.4)
+    // but stands at full tile-letter height; a merged bonus-label pair
+    // is wider still and only label height.
+    val aspect = big.width().toDouble() / big.height()
+    if (aspect > 1.7) return false
+    if (aspect > 1.3 && big.height() < 0.48 * cell.h) return false
+    val cx = big.cx() / cell.w
+    val cy = big.cy() / cell.h
+    if (cx < 0.25 || cx > 0.75 || cy < 0.25 || cy > 0.75) return false
+    for (c in sig) {
+        if (c === big) continue
+        if (c.area >= 0.5 * big.area && c.height() >= 0.7 * big.height()) return false // label pair
+    }
+    return true
+}
+
+// ---------------- rack ----------------
+
+private fun rackTiles(img: FImage, px: DoubleArray, py: DoubleArray, n: Int): List<Crop> {
+    val out = ArrayList<Crop>()
+    val pitchX = (px[n] - px[0]) / n
+    val pitchY = (py[n] - py[0]) / n
+    val pitch = (pitchX + pitchY) / 2
+    val boardW = px[n] - px[0]
+    val x0 = max(0, (px[0] - 0.15 * boardW).toInt())
+    val x1 = min(img.w, (px[n] + 0.15 * boardW).toInt())
+    val y0 = (py[n] + 0.1 * pitch).toInt()
+    val y1 = min(img.h, (py[n] + 4.2 * pitch).toInt())
+    if (y1 <= y0 || x1 <= x0) return out
+    // Warm tile colours: red channel clearly above blue.
+    val warm = Mask(x1 - x0, y1 - y0)
+    for (y in 0 until warm.h) {
+        for (x in 0 until warm.w) {
+            val r = img.r(x0 + x, y0 + y)
+            val b = img.b(x0 + x, y0 + y)
+            if (r - b > 30 && r > 120) warm.a[y * warm.w + x] = true
+        }
+    }
+    class Box(val x0: Int, val y0: Int, val x1: Int, val y1: Int, val yc: Double)
+    val boxes = ArrayList<Box>()
+    for (c in components(warm)) {
+        val w = c.width()
+        val h = c.height()
+        if (w < 0.55 * pitch || w > 2.3 * pitch || h < 0.55 * pitch || h > 2.3 * pitch) continue
+        val ar = w.toDouble() / h
+        if (ar < 0.65 || ar > 1.5) continue
+        if (c.fill() < 0.7) continue
+        boxes.add(Box(c.x0 + x0, c.y0 + y0, c.x1 + x0, c.y1 + y0, (c.y0 + c.y1) / 2.0 + y0))
+    }
+    boxes.sortBy { it.yc }
+    val clusters = ArrayList<ArrayList<Box>>()
+    for (b in boxes) {
+        if (clusters.isNotEmpty()) {
+            var mean = 0.0
+            for (u in clusters.last()) mean += u.yc
+            mean /= clusters.last().size
+            if (abs(b.yc - mean) < 0.5 * pitch) {
+                clusters.last().add(b)
+                continue
+            }
+        }
+        clusters.add(arrayListOf(b))
+    }
+    if (clusters.isEmpty()) return out
+    fun key(v: List<Box>): Pair<Int, Double> {
+        var area = 0.0
+        for (b in v) area += (b.x1 - b.x0).toDouble() * (b.y1 - b.y0)
+        return Pair(v.size, area)
+    }
+    var best = clusters[0]
+    for (cl in clusters) {
+        val k = key(cl)
+        val kb = key(best)
+        if (k.first > kb.first || (k.first == kb.first && k.second > kb.second)) best = cl
+    }
+    val row = best.sortedBy { it.x0 }
+    for (b in row) {
+        val w = b.x1 - b.x0
+        val h = b.y1 - b.y0
+        out.add(
+            cropRect(
+                img,
+                (b.x0 + 0.10 * w).toInt(), (b.y0 + 0.10 * h).toInt(),
+                (b.x1 - 0.10 * w).toInt(), (b.y1 - 0.10 * h).toInt(),
+            )
+        )
+    }
+    return out
+}
+
+// ---------------- letter arbitration ----------------
+
+/**
+ * Decides the final letter from the template scores plus the glyph's
+ * structural features. Template matching alone confuses letter pairs
+ * whose shapes converge in a tile font outside the template set
+ * (issue #25: a PlayScrabble S matched the B templates better than its
+ * own, and its C matched O better than C). The structural features
+ * below separate those pairs on every glyph measured — all template
+ * glyphs and every tile of the real frames — with a wide margin, and
+ * each rule only fires when the pair's template scores are close, so
+ * a clear template win is trusted as-is.
+ *
+ * [scores] are the per-letter best template IoU (index 0 = 'A');
+ * [stem], [leg], [hw] and [rightMid] are structural features of the
+ * glyph measured on its own bounding box: left-stem row coverage,
+ * bottom-right leg ink fraction, height/width, and ink coverage of the
+ * middle rows in the right band. Exposed for unit tests.
+ */
+fun arbitrateLetter(
+    scores: DoubleArray,
+    stem: Double,
+    leg: Double,
+    hw: Double,
+    rightMid: Double,
+): Char {
+    var bi = 0
+    for (i in 1 until 26) if (scores[i] > scores[bi]) bi = i
+    var letter = 'A' + bi
+    fun within(ch: Char, win: Double): Boolean = scores[ch - 'A'] >= scores[bi] - win
+    // {S, B}: B carries a straight stem down the whole left edge, so
+    // every glyph row has ink in the left band (coverage 1.00 for every
+    // template B and every measured real B); S is two curves and never
+    // reaches that (0.59-0.80 measured). The stem decides.
+    if ((letter == 'S' || letter == 'B') && within(if (letter == 'S') 'B' else 'S', 0.12)) {
+        letter = if (stem >= 0.90) 'B' else 'S'
+    }
+    // {C, O}: O is a closed ring, so its middle rows always carry ink
+    // in the right band (1.00 for every template O and every measured
+    // real O); C is open on the right (0.00 for every template C, 0.43
+    // for the measured real C whose template scores favoured O). An
+    // in-between value is ambiguous (a G, say) and keeps the winner.
+    if ((letter == 'C' || letter == 'O') && within(if (letter == 'C') 'O' else 'C', 0.12)) {
+        if (rightMid <= 0.55) letter = 'C'
+        else if (rightMid >= 0.85) letter = 'O'
+    }
+    // {O, P, Q, R}: decided by structural features of the glyph itself:
+    //   - left-stem coverage: P and R carry a straight stem down the
+    //     left edge, so nearly every glyph row has ink in the left band;
+    //     the curved bowls of O and Q touch the band far less.
+    //   - leg-strip ink (bottom rows, right of centre): R's leg lands
+    //     there; P's lower right is empty.
+    //   - height/width: Q's tail drops below its bowl, making the glyph
+    //     measurably taller for its width than O.
+    // Arbitration only chooses among set members whose template scores
+    // are close to the winner's: a clear template win (an exact-font
+    // glyph) is trusted as-is.
+    if (letter == 'O' || letter == 'P' || letter == 'Q' || letter == 'R') {
+        fun close(ch: Char): Boolean = scores[ch - 'A'] >= scores[bi] - 0.06
+        val decided: Char = if (stem >= 0.90) {
+            if (leg < 0.15) 'P' else 'R'
+        } else {
+            if (hw >= 1.24 && stem <= 0.85) 'Q' else 'O'
+        }
+        if (decided != letter && close(decided)) letter = decided
+    }
+    return letter
+}
+
+// ---------------- main entry ----------------
+
+/** Runs the full detection pipeline on a decoded image. */
+fun detectBoard(img: RasterImage): Detection {
+    if (img.width <= 0 || img.height <= 0) return Detection()
+    val f = toFloat(img)
+    val gr = computeGradients(f)
+    val fit = findBoard(gr)
+    if (!fit.ok) return Detection()
+    val n = fit.cols.n
+    val pv = profileX(gr, fit.rows.first.toInt(), (fit.rows.first + fit.rows.pitch * n).toInt())
+    val ph = profileY(gr, fit.cols.first.toInt(), (fit.cols.first + fit.cols.pitch * n).toInt())
+    val px = refineLines(pv, fit.cols)
+    val py = refineLines(ph, fit.rows)
+    val pitchX = (px[n] - px[0]) / n
+    val pitchY = (py[n] - py[0]) / n
+
+    val boardArr = Array(n) { CharArray(n) { '.' } }
+    val bonusesArr = Array(n) { Array(n) { Bonus.NONE } }
+    val sourceArr = Array(n) { Array(n) { BonusSource.NONE } }
+    val bonusConfArr = Array(n) { FloatArray(n) }
+    val tileConfArr = Array(n) { FloatArray(n) }
+    // Cells covered by a tile: the only cells whose bonus the image
+    // cannot show, and therefore the only cells a fingerprint may fill.
+    val tile = Array(n) { BooleanArray(n) }
+    var startRow = -1
+    var startCol = -1
+    var startConfidence = 0f
+
+    val hsv = FloatArray(3)
+    for (r in 0 until n) {
+        for (c in 0 until n) {
+            val cell = cropRect(
+                f,
+                (px[c] + pitchX * 0.13).toInt(), (py[r] + pitchY * 0.13).toInt(),
+                (px[c + 1] - pitchX * 0.13).toInt(), (py[r + 1] - pitchY * 0.13).toInt(),
+            )
+            if (cell.w <= 0 || cell.h <= 0) continue
+            var mr = 0.0
+            var mg = 0.0
+            var mb = 0.0
+            for (y in 0 until cell.h) {
+                for (x in 0 until cell.w) {
+                    mr += cell.r(x, y)
+                    mg += cell.g(x, y)
+                    mb += cell.b(x, y)
+                }
+            }
+            val cnt = (cell.w * cell.h).toDouble()
+            rgbToHsv((mr / cnt).toFloat(), (mg / cnt).toFloat(), (mb / cnt).toFloat(), hsv)
+            val h = hsv[0]
+            val s = hsv[1]
+            val v = hsv[2]
+
+            // Start marker: purple cell with a '+' (checked before tiles;
+            // a tile covering the start cell hides the marker and is
+            // handled by the fingerprint/centre fallback below).
+            if (h >= 240f && h <= 310f && s > 0.15f) {
+                startRow = r
+                startCol = c
+                startConfidence = 0.95f
+                continue
+            }
+            val ink = contrastInk(cell)
+            val comps = components(ink)
+            if (looksLikeTile(cell, comps)) {
+                tile[r][c] = true
+                val lr = readLetter(cell)
+                if (lr.ok) {
+                    boardArr[r][c] = lr.letter
+                    tileConfArr[r][c] = lr.score
+                    continue
+                }
+            }
+            val fam = if (s >= 0.15f) bonusFamily(h, s) else ' '
+            if (fam != ' ') {
+                val fl = labelFirstLetter(cell)
+                val b: Bonus
+                val conf: Float
+                if (fl != ' ') {
+                    b = if (fam == 'L') {
+                        if (fl == 'D') Bonus.DL else Bonus.TL
+                    } else {
+                        if (fl == 'D') Bonus.DW else Bonus.TW
+                    }
+                    conf = 0.9f
+                } else {
+                    b = if (fam == 'L') {
+                        if (s < 0.55f || v > 0.72f) Bonus.DL else Bonus.TL
+                    } else {
+                        if (s < 0.35f) Bonus.DW else Bonus.TW
+                    }
+                    conf = 0.6f
+                }
+                bonusesArr[r][c] = b
+                sourceArr[r][c] = BonusSource.DETECTED
+                bonusConfArr[r][c] = conf
+            }
+        }
+    }
+
+    // Fingerprint completion: only when every visible bonus agrees.
+    var fingerprintUsed = false
+    var fingerprintName = ""
+    for (kl in KnownLayouts.LAYOUTS) {
+        if (kl.size != n) continue
+        var agree = 0
+        var disagree = 0
+        var extra = 0
+        for (r in 0 until n) {
+            for (c in 0 until n) {
+                if (sourceArr[r][c] != BonusSource.DETECTED) continue
+                if (kl.bonuses[r][c] == Bonus.NONE) extra++
+                else if (kl.bonuses[r][c] == bonusesArr[r][c]) agree++
+                else disagree++
+            }
+        }
+        // Adopt the layout when nothing detected contradicts it and the
+        // agreement is overwhelming. A couple of "extra" detections (a
+        // bonus seen where the layout data has none) are tolerated when
+        // agreement dominates them: layout data can omit a cell, while a
+        // genuinely different layout would contradict the fingerprint on
+        // many cells at once. Visible detections always win; the layout
+        // only fills cells the image could not classify.
+        if (disagree == 0 && agree >= 8 && extra <= 2 && agree >= 6 * (extra + 1)) {
+            for (r in 0 until n) {
+                for (c in 0 until n) {
+                    // Only tile-covered cells take the fingerprint's
+                    // bonus: a visibly empty cell is positive evidence
+                    // the layout does not apply there.
+                    if (kl.bonuses[r][c] != Bonus.NONE &&
+                        sourceArr[r][c] == BonusSource.NONE && tile[r][c]
+                    ) {
+                        bonusesArr[r][c] = kl.bonuses[r][c]
+                        sourceArr[r][c] = BonusSource.FINGERPRINT
+                        bonusConfArr[r][c] = 0.5f
+                    }
+                }
+            }
+            if (startRow < 0) {
+                startRow = kl.startRow
+                startCol = kl.startCol
+                startConfidence = 0.7f
+            }
+            fingerprintUsed = true
+            fingerprintName = kl.name
+            break
+        }
+    }
+    if (startRow < 0 && n % 2 == 1) {
+        startRow = n / 2
+        startCol = n / 2
+        startConfidence = 0.4f
+    }
+
+    // Rack.
+    val rack = StringBuilder()
+    val rackDisplay = StringBuilder()
+    val rackConfidence = ArrayList<Float>()
+    for (t in rackTiles(f, px, py, n)) {
+        val lr = readLetter(t)
+        if (lr.ok) {
+            rack.append(lr.letter)
+            rackDisplay.append(lr.letter)
+            rackConfidence.add(lr.score)
+        } else {
+            rackDisplay.append('?')
+            rackConfidence.add(0f)
+        }
+    }
+
+    return Detection(
+        ok = true,
+        left = lround(px[0]),
+        top = lround(py[0]),
+        right = lround(px[n]),
+        bottom = lround(py[n]),
+        pitchX = pitchX,
+        pitchY = pitchY,
+        boardScore = fit.score,
+        size = n,
+        board = boardArr.map { String(it) },
+        bonuses = bonusesArr.map { it.toList() },
+        bonusSource = sourceArr.map { it.toList() },
+        bonusConfidence = bonusConfArr.map { it.toList() },
+        tileConfidence = tileConfArr.map { it.toList() },
+        startRow = startRow,
+        startCol = startCol,
+        startConfidence = startConfidence,
+        rack = rack.toString(),
+        rackDisplay = rackDisplay.toString(),
+        rackConfidence = rackConfidence,
+        fingerprintUsed = fingerprintUsed,
+        fingerprintName = fingerprintName,
+    )
+}

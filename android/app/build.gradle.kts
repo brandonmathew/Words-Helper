@@ -52,7 +52,35 @@ android {
     }
 }
 
+// The per-game dictionaries ship inside the APK as assets, copied at
+// build time from the canonical sources in shared/dictionary/ (the
+// same files the Windows build compiles in). Shipping them in the APK
+// is the Android form of the beta.10 lesson: an update replaces the
+// whole APK atomically, so the lists can never be dropped the way
+// loose files were on Windows.
+val dictionaryAssets = layout.buildDirectory.dir("generated/dictionaryAssets")
+val copyDictionaries by tasks.registering(Copy::class) {
+    from("../../shared/dictionary") {
+        include("nwl2023.txt", "wwf.txt")
+        into("dictionaries")
+    }
+    into(dictionaryAssets)
+}
+
+android {
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(dictionaryAssets)
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(copyDictionaries)
+}
+
 dependencies {
     implementation(project(":core"))
     implementation("androidx.core:core:1.13.1")
+    implementation("androidx.activity:activity:1.9.3")
 }

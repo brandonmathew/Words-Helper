@@ -1,28 +1,53 @@
 package com.makoallc.wordshelper.app
 
-import android.app.Activity
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.makoallc.wordshelper.core.Analysis
+import com.makoallc.wordshelper.core.AnalysisStatus
+import com.makoallc.wordshelper.core.Move
+import com.makoallc.wordshelper.core.RasterImage
+import com.makoallc.wordshelper.core.analyzeImage
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
- * Stage 1 start screen: app identity, version, update channel, and the
- * updater. Start/Stop are placeholders — screen capture, detection,
- * solving and the overlay arrive in later stages.
+ * Start screen: app identity, version, update channel and the updater,
+ * plus the Stage 2 screenshot flow — pick a screenshot and the app
+ * detects the board, reads the rack, and shows the best move on the
+ * image. Live capture arrives in Stage 3.
  */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
     private lateinit var statusText: TextView
     private lateinit var updateText: TextView
     private lateinit var installButton: Button
+    private lateinit var analyzeButton: Button
+    private lateinit var shotImage: ImageView
+    private lateinit var overlay: BoardOverlayView
+    private lateinit var resultText: TextView
     private var pendingApk: File? = null
 
+    private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+
+    private val pickImage =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) analyzeScreenshot(uri)
+        }
 
     private fun channel(): UpdateChannel {
         val saved = prefs.getString("channel", null)
@@ -40,13 +65,14 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = LinearLayout(this).apply {
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(48, 64, 48, 48)
         }
+        val root = ScrollView(this).apply { addView(column) }
 
-        root.addView(TextView(this).apply {
+        column.addView(TextView(this).apply {
             text = "Words Helper"
             textSize = 28f
             gravity = Gravity.CENTER
@@ -54,12 +80,12 @@ class MainActivity : Activity() {
         val versionName = AppUpdater.installedVersion(this)
         @Suppress("DEPRECATION")
         val versionCode = packageManager.getPackageInfo(packageName, 0).versionCode
-        root.addView(TextView(this).apply {
+        column.addView(TextView(this).apply {
             text = "Version $versionName (code $versionCode)"
             textSize = 16f
             gravity = Gravity.CENTER
         })
-        root.addView(TextView(this).apply {
+        column.addView(TextView(this).apply {
             text = "Update channel"
             textSize = 16f
             setPadding(0, 32, 0, 8)
@@ -81,25 +107,63 @@ class MainActivity : Activity() {
                 .putString("channel", if (checkedId == 2) "BETA" else "STABLE")
                 .apply()
         }
-        root.addView(group)
+        column.addView(group)
+
+        // ---- Stage 2: screenshot analysis ----
+        analyzeButton = Button(this).apply {
+            text = "Analyze a screenshot"
+            setOnClickListener { pickImage.launch("image/*") }
+        }
+        column.addView(analyzeButton)
+
+        val shotHeight = (resources.displayMetrics.heightPixels * 0.45).toInt()
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, shotHeight,
+            )
+        }
+        shotImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        overlay = BoardOverlayView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        frame.addView(shotImage)
+        frame.addView(overlay)
+        column.addView(frame)
+
+        resultText = TextView(this).apply {
+            text = ""
+            textSize = 15f
+            typeface = Typeface.MONOSPACE
+            setPadding(0, 16, 0, 8)
+        }
+        column.addView(resultText)
 
         statusText = TextView(this).apply {
-            text = "Capture arrives in a later stage."
+            text = "Live capture arrives in a later stage."
             textSize = 15f
             gravity = Gravity.CENTER
             setPadding(0, 32, 0, 8)
         }
-        root.addView(statusText)
+        column.addView(statusText)
         val startBtn = Button(this).apply { text = "Start" }
         val stopBtn = Button(this).apply { text = "Stop" }
         startBtn.setOnClickListener {
-            statusText.text = "Capture arrives in a later stage."
+            statusText.text = "Live capture arrives in a later stage."
         }
         stopBtn.setOnClickListener {
-            statusText.text = "Capture arrives in a later stage."
+            statusText.text = "Live capture arrives in a later stage."
         }
-        root.addView(startBtn)
-        root.addView(stopBtn)
+        column.addView(startBtn)
+        column.addView(stopBtn)
 
         updateText = TextView(this).apply {
             text = ""
@@ -107,25 +171,104 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, 32, 0, 8)
         }
-        root.addView(updateText)
+        column.addView(updateText)
         val checkBtn = Button(this).apply { text = "Check for updates" }
         checkBtn.setOnClickListener { checkForUpdates() }
-        root.addView(checkBtn)
+        column.addView(checkBtn)
         installButton = Button(this).apply {
             text = "Install update"
-            visibility = android.view.View.GONE
+            visibility = View.GONE
         }
         installButton.setOnClickListener {
             pendingApk?.let { startActivity(AppUpdater.installIntent(this, it)) }
         }
-        root.addView(installButton)
+        column.addView(installButton)
 
         setContentView(root)
         checkForUpdates()
     }
 
+    private fun analyzeScreenshot(uri: Uri) {
+        analyzeButton.isEnabled = false
+        resultText.text = "Analyzing…"
+        overlay.clear()
+        worker.execute {
+            val outcome = try {
+                val bitmap = contentResolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input)
+                } ?: throw IllegalStateException("could not decode the image")
+                val px = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(px, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val image = RasterImage(bitmap.width, bitmap.height, px)
+                val analysis = analyzeImage(image, Dictionaries.load(this))
+                Triple(bitmap, image, analysis)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                analyzeButton.isEnabled = true
+                if (outcome == null) {
+                    resultText.text = "That file could not be loaded as an image."
+                    return@runOnUiThread
+                }
+                val (bitmap, image, analysis) = outcome
+                shotImage.setImageBitmap(bitmap)
+                val det = analysis.detection
+                overlay.show(image.width, image.height, if (det.ok) det else null, analysis.move)
+                resultText.text = describe(analysis)
+            }
+        }
+    }
+
+    private fun describe(a: Analysis): String {
+        val sb = StringBuilder()
+        sb.append(a.message)
+        val det = a.detection
+        if (det.ok) {
+            val profile = a.profile
+            sb.append("\n\nGame: ").append(profile?.name ?: "?")
+            if (profile != null) {
+                sb.append(
+                    if (profile.assumed) " (assumed from board size)" else " (layout matched)",
+                )
+            }
+            sb.append("\nDictionary: ").append(a.dictionaryName)
+                .append(" — ").append(a.dictionaryWords).append(" words")
+            if (a.dictionaryFallback) {
+                sb.append(" (the list for this game was missing, so the other game's list was used)")
+            }
+            sb.append("\nBoard: ").append(det.size).append(" x ").append(det.size)
+            sb.append("\nRack: ").append(det.rackDisplay.ifEmpty { "(none read)" })
+            if (a.rackUnreadable > 0) {
+                sb.append(" (").append(a.rackUnreadable).append(" slot(s) unreadable)")
+            }
+            val mv = a.move
+            if (a.status == AnalysisStatus.Ok && mv != null) {
+                sb.append("\n\n").append(placementText(mv))
+            }
+            sb.append("\n\n")
+            for (row in det.board) {
+                sb.append(row.map { ch -> if (ch == '.') "·" else ch.toString() }
+                    .joinToString(" "))
+                    .append("\n")
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun placementText(mv: Move): String {
+        fun col(c: Int): Char = 'A' + c
+        return if (mv.direction == "across") {
+            "Play ${mv.word} across on row ${mv.startRow + 1}, " +
+                "columns ${col(mv.startCol)}–${col(mv.endCol)} — ${mv.score} points."
+        } else {
+            "Play ${mv.word} down in column ${col(mv.startCol)}, " +
+                "rows ${mv.startRow + 1}–${mv.endRow + 1} — ${mv.score} points."
+        }
+    }
+
     private fun checkForUpdates() {
-        installButton.visibility = android.view.View.GONE
+        installButton.visibility = View.GONE
         AppUpdater.check(this, channel()) { status ->
             runOnUiThread {
                 when (status) {
@@ -136,7 +279,7 @@ class MainActivity : Activity() {
                     is UpdateStatus.ReadyToInstall -> {
                         pendingApk = status.apk
                         updateText.text = "Update ${status.version} ready to install"
-                        installButton.visibility = android.view.View.VISIBLE
+                        installButton.visibility = View.VISIBLE
                     }
                     is UpdateStatus.Failed -> updateText.text = status.message
                 }
