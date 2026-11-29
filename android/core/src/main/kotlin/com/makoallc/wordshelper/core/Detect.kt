@@ -647,6 +647,19 @@ private fun readLetter(crop: Crop): LetterRead {
     if (comps.isEmpty()) return out
     var best = comps[0]
     for (c in comps) if (c.area > best.area) best = c
+    // A component spanning (nearly) the whole crop width is not a
+    // glyph: it is the tile's base/shadow band under the letter,
+    // which on the big WWF tiles rivals the letter's own ink area
+    // and otherwise wins the largest-component pick (issue #59:
+    // a full rack read as S S K M Q U E at ~0.07 confidence).
+    // Prefer the largest component that leaves side margins;
+    // fall back to the largest overall when every component
+    // spans the crop.
+    val bandFree = comps.filter { it.width() < 0.92 * crop.w }
+    if (bandFree.isNotEmpty()) {
+        best = bandFree[0]
+        for (c in bandFree) if (c.area > best.area) best = c
+    }
     if (best.area < 0.02 * crop.w * crop.h) return out
     val nm = normalizeGlyph(best.mask)
     val (letter, prob) = classifyGlyph(nm)

@@ -36,6 +36,7 @@ import com.makoallc.wordshelper.core.RackSlotState
 import com.makoallc.wordshelper.core.RasterImage
 import com.makoallc.wordshelper.core.analyzeFramed
 import com.makoallc.wordshelper.core.analyzeFramedDetection
+import com.makoallc.wordshelper.core.defaultRackRect
 import com.makoallc.wordshelper.core.detectFramed
 import com.makoallc.wordshelper.core.rackStrings
 import com.makoallc.wordshelper.core.readFramedRack
@@ -442,15 +443,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** A sensible starting rack frame: just under the framed board. */
-    private fun defaultRackRect(board: IntRect, w: Int, h: Int): IntRect {
-        val boardH = (board.bottom - board.top).toDouble()
-        val rackH = max(36.0, boardH * 0.16)
-        var top = board.bottom + boardH * 0.09
-        if (top + rackH > h) top = h - rackH
-        if (top < 0) top = 0.0
-        return IntRect(board.left, top.roundToInt(), board.right, (top + rackH).roundToInt())
-    }
+    // The starting rack frame is the core's defaultRackRect,
+    // measured against the real WWF layout (issue #59).
 
     private fun enterFraming(bitmap: Bitmap, image: RasterImage) {
         framingBitmap = bitmap
@@ -501,7 +495,7 @@ class MainActivity : ComponentActivity() {
             frameConfirmButton.text = "Confirm rack frame"
             frameHint.text = "Frame the rack: the frame is split into the rack's " +
                 "7 slots. If this screen shows no rack, tap \"No rack\"."
-            frameView.setRect(defaultRackRect(chosenBoardRect!!, image.width, image.height))
+            frameView.setRect(defaultRackRect(chosenBoardRect!!, image.height))
         } else {
             finishFraming(frameView.getRect())
         }

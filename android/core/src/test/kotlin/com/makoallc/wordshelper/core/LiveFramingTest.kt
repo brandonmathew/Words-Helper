@@ -64,6 +64,21 @@ class LiveFramingTest {
         assertTrue(w.onUnreadable()) // a new streak can fire again
     }
 
+    @Test
+    fun defaultRackRectCoversTheTilesOfAMeasuredBoard() {
+        // Brandon's frame (issue #59), in display pixels on his
+        // 1080x2340 phone: the board he placed was (46,720)-
+        // (1034,1716); his rack's tiles span y 1881..2048 with the
+        // letters at y 1932..2017. The starting rack frame must
+        // cover the letters — the previous proportions, anchored
+        // to the wrong board, put it on the bar above the rack.
+        val rack = defaultRackRect(IntRect(46, 720, 1034, 1716), 2340)
+        assertEquals(46, rack.left)
+        assertEquals(1034, rack.right)
+        assertTrue("rack starts above the letters", rack.top <= 1932)
+        assertTrue("rack ends below the letters", rack.bottom >= 2017)
+    }
+
     private fun image(w: Int, h: Int, argb: (Int, Int) -> Int): RasterImage {
         val px = IntArray(w * h)
         for (y in 0 until h) for (x in 0 until w) px[y * w + x] = argb(x, y)
