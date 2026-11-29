@@ -52,6 +52,11 @@ jobs:
           WH_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           WH_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :core:test :app:assembleRelease
+      # Issue #47: a manifest component name that resolves to a class
+      # missing from the dex kills the app at launch, and neither AGP
+      # nor compilation catches it — verify the built APK directly.
+      - name: Verify manifest component classes exist in the APK
+        run: python3 android/tools/check_apk_manifest.py android/app/build/outputs/apk/release/app-release.apk
 
   windows:
     runs-on: windows-latest
